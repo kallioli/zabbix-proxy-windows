@@ -29,7 +29,8 @@ jobs:
       # One series per branch: main (the current line) and every branch named
       # like a series (7.4). Each is tried against the newest release of its
       # own series; main also against the next series, since that is where the
-      # port goes next. Release candidates count: that is when the work starts.
+      # port goes next. Only published releases count: alpha, beta and release
+      # candidate tags are ignored.
       - id: pick
         env:
           INPUT: ${{ github.event.inputs.version }}
@@ -38,7 +39,7 @@ jobs:
             echo "matrix=[{\"branch\":\"main\",\"version\":\"$INPUT\"}]" >> "$GITHUB_OUTPUT"; exit 0
           fi
           tags=$(git ls-remote --tags https://github.com/zabbix/zabbix | awk '{print $2}' | sed 's|refs/tags/||' | grep -v '{}')
-          newest() { echo "$tags" | grep -E "^$1[.][0-9]+((alpha|beta|rc)[0-9]+)?$" | awk '{ print ($0 ~ /(alpha|beta|rc)/) ? $0 : $0 "zz" }' | sort -V | tail -1 | sed 's/zz$//'; }
+          newest() { echo "$tags" | grep -E "^$1[.][0-9]+$" | sort -V | tail -1; }
           next_series() { IFS=. read -r M m <<< "$1"; if [ "$m" -ge 4 ]; then echo "$((M + 1)).0"; else echo "$M.$((m + 2))"; fi; }
           branches=$(git ls-remote --heads origin | awk '{print $2}' | sed 's|refs/heads/||' | grep -E '^(main|[0-9]+[.][0-9]+)$')
           list=()
