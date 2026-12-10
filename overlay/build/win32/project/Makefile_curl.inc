@@ -26,9 +26,11 @@ LIBS = $(LIBS) normaliz.lib
 
 !	IF "$(ZLIBLIBDIR)" != ""
 # zlib 1.3.1 names its static library zs.lib on Windows, so that it does not
-# collide with the import library of zlib1.dll. Older builds used zlib.lib or
-# zlibstatic.lib.
-!		IF EXISTS("$(ZLIBLIBDIR)\zs.lib")
+# collide with the import library of zlib1.dll; later vcpkg ports install it as
+# libzs.lib. Older builds used zlib.lib or zlibstatic.lib.
+!		IF EXISTS("$(ZLIBLIBDIR)\libzs.lib")
+LIBS = $(LIBS) "$(ZLIBLIBDIR)\libzs.lib"
+!		ELSEIF EXISTS("$(ZLIBLIBDIR)\zs.lib")
 LIBS = $(LIBS) "$(ZLIBLIBDIR)\zs.lib"
 !		ELSEIF EXISTS("$(ZLIBLIBDIR)\zlib.lib")
 LIBS = $(LIBS) "$(ZLIBLIBDIR)\zlib.lib"
@@ -39,7 +41,7 @@ LIBS = $(LIBS) "$(ZLIBLIBDIR)\zsd.lib"
 !		ELSEIF EXISTS("$(ZLIBLIBDIR)\zlibd.lib")
 LIBS = $(LIBS) "$(ZLIBLIBDIR)\zlibd.lib"
 !		ELSE
-!			ERROR ZLIBLIBDIR "$(ZLIBLIBDIR)" cannot find "$(ZLIBLIBDIR)\zs.lib", "$(ZLIBLIBDIR)\zlib.lib" nor "$(ZLIBLIBDIR)\zlibstatic.lib"
+!			ERROR ZLIBLIBDIR "$(ZLIBLIBDIR)" cannot find "$(ZLIBLIBDIR)\libzs.lib", "$(ZLIBLIBDIR)\zs.lib", "$(ZLIBLIBDIR)\zlib.lib" nor "$(ZLIBLIBDIR)\zlibstatic.lib"
 !		ENDIF
 !	ELSE
 !		ERROR Please specify directory containing zlib libraries (e. g. ZLIBLIBDIR="\somepath\lib").
