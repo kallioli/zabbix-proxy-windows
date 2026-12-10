@@ -1,0 +1,109 @@
+diff --git a/include/OpenIPMI/dllvisibility.h b/include/OpenIPMI/dllvisibility.h
+index dba05d0..a6a91af 100644
+--- a/include/OpenIPMI/dllvisibility.h
++++ b/include/OpenIPMI/dllvisibility.h
+@@ -38,7 +38,14 @@
+  * GCC seems to support __declspec(dllexport), but I am worred about older
+  * compiler support on CYGWIN, so I'm leaving __attribute__ ((dllexport)) in.
+  */
+-#if defined _WIN32 || defined __CYGWIN__
++#ifdef OPENIPMI_STATIC
++  /* Static library: nothing is imported or exported. */
++  #define IPMI_DLL_PUBLIC
++  #define IPMI_DLL_LOCAL
++  #define IPMI_UTILS_DLL_PUBLIC
++  #define IPMI_UTILS_DLL_EXTERN
++  #define IPMI_UTILS_DLL_LOCAL
++#elif defined _WIN32 || defined __CYGWIN__
+   #ifdef BUILDING_IPMI_DLL
+     #ifdef __GNUC__
+       #define IPMI_DLL_PUBLIC __attribute__ ((dllexport))
+diff --git a/include/OpenIPMI/internal/winsock_compat.h b/include/OpenIPMI/internal/winsock_compat.h
+index a64420a..81272a5 100644
+--- a/include/OpenIPMI/internal/winsock_compat.h
++++ b/include/OpenIPMI/internal/winsock_compat.h
+@@ -11,15 +11,27 @@
+ 
+ #define close_socket(f) closesocket(f)
+ 
++#ifdef _MSC_VER
++/* MSVC has no statement expressions. */
++static __inline int socket_set_nonblock(SOCKET sock)
++{
++    unsigned long flags = 1;
++
++    return ioctlsocket(sock, FIONBIO, &flags);
++}
++#else
+ #define socket_set_nonblock(sock)	  \
+     ({					  \
+     unsigned long flags = 1;		  \
+     ioctlsocket(sock, FIONBIO, &flags);	  \
+     })
++#endif
+ 
+ #include <bcrypt.h>
+ #include <ntstatus.h>
+ 
++/* Not used by the library itself, only by the tools. */
++#ifndef _MSC_VER
+ #define gen_random(data, len)		\
+     ({									\
+     NTSTATUS grv;							\
+@@ -32,7 +44,18 @@
+     BCryptCloseAlgorithmProvider(alg, 0);				\
+     grv;								\
+     })
++#endif
+ 
++#ifdef _MSC_VER
++static __inline int network_init(void)
++{
++    WSADATA wsaData;
++
++    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0)
++	return ENOTSUP;
++    return 0;
++}
++#else
+ #define network_init()	\
+     ({									\
+     WSADATA wsaData;							\
+@@ -42,6 +65,7 @@
+ 	err = ENOTSUP;							\
+     err;								\
+     })
++#endif
+ 
+ #define network_shutdown() WSACleanup();
+ 
+diff --git a/include/OpenIPMI/os_handler.h b/include/OpenIPMI/os_handler.h
+index 006a807..898f807 100644
+--- a/include/OpenIPMI/os_handler.h
++++ b/include/OpenIPMI/os_handler.h
+@@ -57,7 +57,11 @@
+ #define OS_HANDLER_H
+ 
+ #include <stdarg.h>
++#ifdef _MSC_VER
++#include <winsock2.h> /* struct timeval */
++#else
+ #include <sys/time.h>
++#endif
+ #include <OpenIPMI/ipmi_log.h>
+ #include <OpenIPMI/dllvisibility.h>
+ 
+diff --git a/lib/ipmi_lan.c b/lib/ipmi_lan.c
+index 6f00825..7b223ca 100644
+--- a/lib/ipmi_lan.c
++++ b/lib/ipmi_lan.c
+@@ -5750,6 +5750,9 @@ ipmi_lanp_setup_con(ipmi_lanp_parm_t *parms,
+     lan->fd = find_free_lan_fd(pa->sin_family, lan, &lan->fd_slot);
+     if (! lan->fd) {
+ 	rv = errno;
++	/* Winsock does not set errno: a failure must not read as success. */
++	if (!rv)
++	    rv = ENOMEM;
+ 	goto out_err;
+     }
+ 

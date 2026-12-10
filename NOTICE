@@ -11,4 +11,7 @@ this build is made from.
 
 Binaries published in the releases of this repository statically link
 third-party libraries (OpenSSL, libcurl, PCRE2, libevent, SQLite, zlib,
-libssh2, libxml2, Net-SNMP) under their respective licenses.
+libssh2, libxml2, Net-SNMP, OpenIPMI) under their respective licenses.
+OpenIPMI is used under the GNU Lesser General Public License; the files this
+repository changes in it are in overlay/build/win32/openipmi, and
+overlay/build/win32/build_openipmi.bat rebuilds the library from its sources.

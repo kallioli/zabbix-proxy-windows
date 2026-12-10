@@ -1,0 +1,125 @@
+IPMI: checks through OpenIPMI, on a Windows OS handler
+
+OpenIPMI's own event loop is POSIX only, so the handler it runs on comes
+from zbxwin instead (ipmi_os_hnd_win.c). The state checks_ipmi.c keeps is
+per thread, since a poller is a thread and no longer a process. For the
+same reason the manager and its pollers recognise each other by the
+process they share, not by a common parent, and the manager keeps its
+megabyte of items off a thread's stack.
+
+diff --git a/src/libs/zbxipmi/checks_ipmi.c b/src/libs/zbxipmi/checks_ipmi.c
+index 72f8355dadb4729c8eb4cbf96a37c7202c7f8d83..453a56f2ce4371736594558c3ece915064dcb325 100644
+--- a/src/libs/zbxipmi/checks_ipmi.c
++++ b/src/libs/zbxipmi/checks_ipmi.c
+@@ -43,7 +43,12 @@
+ #define ZBX_IPMI_DOMAIN_STATE_UP	2	/* domain is up */
+ 
+ #include <OpenIPMI/ipmiif.h>
+-#include <OpenIPMI/ipmi_posix.h>
++#ifdef _WINDOWS
++/* OpenIPMI's POSIX OS handler does not exist here; zbxwin provides one */
++#	include "zbxipmi_win.h"
++#else
++#	include <OpenIPMI/ipmi_posix.h>
++#endif
+ #include <OpenIPMI/ipmi_lan.h>
+ #include <OpenIPMI/ipmi_auth.h>
+ 
+@@ -141,9 +146,9 @@ typedef struct zbx_ipmi_host
+ }
+ zbx_ipmi_host_t;
+ 
+-static unsigned int	domain_nr = 1;		/* for making a sequence of domain names "1", "2", "3", ... */
+-static zbx_ipmi_host_t	*hosts = NULL;		/* head of single-linked list of monitored hosts */
+-static os_handler_t	*os_hnd;
++static ZBX_THREAD_LOCAL unsigned int	domain_nr = 1;		/* for making a sequence of domain names "1", "2", "3", ... */
++static ZBX_THREAD_LOCAL zbx_ipmi_host_t	*hosts = NULL;		/* head of single-linked list of monitored hosts */
++static ZBX_THREAD_LOCAL os_handler_t	*os_hnd;
+ 
+ /******************************************************************************
+  *                                                                            *
+@@ -1657,7 +1662,11 @@ int	zbx_init_ipmi_handler(void)
+ 
+ 	zabbix_log(LOG_LEVEL_DEBUG, "In %s()", __func__);
+ 
++#ifdef _WINDOWS
++	if (NULL == (os_hnd = zbx_ipmi_win_setup_os_handler()))
++#else
+ 	if (NULL == (os_hnd = ipmi_posix_setup_os_handler()))
++#endif
+ 	{
+ 		zabbix_log(LOG_LEVEL_WARNING, "unable to allocate IPMI handler");
+ 		goto out;
+@@ -1836,11 +1845,11 @@ out:
+ 	return h;
+ }
+ 
+-static ipmi_domain_id_t	domain_id;		/* Global variable for passing OpenIPMI domain ID between callbacks. */
+-static int		domain_id_found;	/* A flag to indicate whether the 'domain_id' carries a valid value. */
++static ZBX_THREAD_LOCAL ipmi_domain_id_t	domain_id;		/* Global variable for passing OpenIPMI domain ID between callbacks. */
++static ZBX_THREAD_LOCAL int		domain_id_found;	/* A flag to indicate whether the 'domain_id' carries a valid value. */
+ 						/* Values: 0 - not found, 1 - found. The flag is used because we */
+ 						/* cannot set 'domain_id' to NULL. */
+-static int		domain_close_ok;
++static ZBX_THREAD_LOCAL int		domain_close_ok;
+ 
+ /* callback function invoked from OpenIPMI */
+ static void	zbx_get_domain_id_by_name_cb(ipmi_domain_t *domain, void *cb_data)
+diff --git a/src/libs/zbxipmi/ipmi_manager.c b/src/libs/zbxipmi/ipmi_manager.c
+index b49c155bb8a13f1ba96243892e03ae14bae6f210..20f6873d651e38c58fd1f4ce5c9c5526d31c42c8 100644
+--- a/src/libs/zbxipmi/ipmi_manager.c
++++ b/src/libs/zbxipmi/ipmi_manager.c
+@@ -35,6 +35,12 @@
+ #include "zbxthreads.h"
+ #include "zbxtimekeeper.h"
+ 
++#ifdef _WINDOWS
++/* The manager and its pollers are threads of one process here, not children */
++/* of a common parent: the process itself is what they have in common.     */
++#	define getppid()	((pid_t)GetCurrentProcessId())
++#endif
++
+ /* IPMI request queued by pollers */
+ typedef struct
+ {
+@@ -680,9 +686,21 @@ static void	ipmi_manager_schedule_request(zbx_ipmi_manager_t *manager, zbx_uint6
+  *********************************************************************************/
+ static int	ipmi_manager_schedule_requests(zbx_ipmi_manager_t *manager, int now, int config_timeout, int *nextcheck)
+ {
++#ifdef _WINDOWS
++	/* Over a megabyte of items: more than the whole stack of a thread here, where */
++	/* the manager is a thread and not a process with 8 MB of its own. There is   */
++	/* one manager, so one buffer, kept for as long as the proxy runs.            */
++	static zbx_dc_item_t	*items = NULL;
++#else
+ 	zbx_dc_item_t		items[ZBX_MAX_POLLER_ITEMS];
+-	int			num = zbx_dc_config_get_ipmi_poller_items(now, ZBX_MAX_POLLER_ITEMS, config_timeout,
+-						items, nextcheck);
++#endif
++	int			num;
++
++#ifdef _WINDOWS
++	if (NULL == items)
++		items = (zbx_dc_item_t *)zbx_malloc(NULL, sizeof(zbx_dc_item_t) * ZBX_MAX_POLLER_ITEMS);
++#endif
++	num = zbx_dc_config_get_ipmi_poller_items(now, ZBX_MAX_POLLER_ITEMS, config_timeout, items, nextcheck);
+ 
+ 	for (int i = 0; i < num; i++)
+ 	{
+diff --git a/src/libs/zbxipmi/ipmi_poller.c b/src/libs/zbxipmi/ipmi_poller.c
+index 820cd2a93e3d2281ff5c733b98afcab43dab840b..659ed0131c2ab83ea0f61d0549ca2f979cf95553 100644
+--- a/src/libs/zbxipmi/ipmi_poller.c
++++ b/src/libs/zbxipmi/ipmi_poller.c
+@@ -28,6 +28,12 @@
+ #include "zbxipmi.h"
+ #include "zbxthreads.h"
+ 
++#ifdef _WINDOWS
++/* The manager and its pollers are threads of one process here, not children */
++/* of a common parent: the process itself is what they have in common.     */
++#	define getppid()	((pid_t)GetCurrentProcessId())
++#endif
++
+ /******************************************************************************
+  *                                                                            *
+  * Purpose: registers IPMI poller with IPMI manager                           *

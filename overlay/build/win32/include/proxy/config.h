@@ -145,7 +145,8 @@
  *   HAVE_NETSNMP   - no SNMP polling or trapping
  *   HAVE_ARES      - pollers fall back to synchronous name resolution
  *   HAVE_UNIXODBC  - no database monitor items
- *   HAVE_IPMI      - zbxipmi is excluded from the link entirely
+ *   HAVE_OPENIPMI  - defined by Makefile_ipmi.inc when IPMIINCDIR and IPMILIBDIR
+ *                    are given; without it zbxipmi is left out of the build
  *   HAVE_SSH/SSH2, HAVE_LDAP
  *
  * The corresponding sources are still compiled and linked: each is guarded
