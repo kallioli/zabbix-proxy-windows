@@ -751,7 +751,7 @@ index e88b58744c4036c0aed4040f442d695c1acadd9d..9fa93bd8f9c5cfd913389a8f75534f86
  	}
  
 diff --git a/src/zabbix_proxy/proxy.c b/src/zabbix_proxy/proxy.c
-index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2cbe1fc50 100644
+index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..35389121b2af92addf004a3b52f92e7318ce35a1 100644
 --- a/src/zabbix_proxy/proxy.c
 +++ b/src/zabbix_proxy/proxy.c
 @@ -27,6 +27,9 @@
@@ -866,7 +866,18 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  
  static int	*threads_flags;
  
-@@ -592,7 +650,17 @@ static void	zbx_set_defaults(void)
+@@ -278,6 +336,10 @@ static int	get_config_forks(unsigned char process_type)
+ ZBX_GET_CONFIG_VAR(int, zbx_config_timeout, 3)
+ static int	zbx_config_trapper_timeout	= 300;
+ static int	config_startup_time		= 0;
++#if defined(_WINDOWS) && defined(HAVE_OPENIPMI)
++/* StartIPMIPollers as configured, when it had to be brought down to one */
++static int	config_ipmi_pollers_requested	= 0;
++#endif
+ static int	config_unavailable_delay	= 60;
+ static int	config_housekeeping_frequency	= 1;
+ static int	config_proxy_local_buffer	= 0;
+@@ -592,7 +654,17 @@ static void	zbx_set_defaults(void)
  		zbx_db_config->dbhost = zbx_strdup(zbx_db_config->dbhost, "localhost");
  
  	if (NULL == zbx_config_snmptrap_file)
@@ -884,7 +895,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  
  	if (NULL == zbx_config_pid_file)
  		zbx_config_pid_file = zbx_strdup(zbx_config_pid_file, "/tmp/zabbix_proxy.pid");
-@@ -628,7 +696,21 @@ static void	zbx_set_defaults(void)
+@@ -628,7 +700,32 @@ static void	zbx_set_defaults(void)
  		log_file_cfg.log_type_str = zbx_strdup(log_file_cfg.log_type_str, ZBX_OPTION_LOGTYPE_FILE);
  
  	if (NULL == config_socket_path)
@@ -903,10 +914,21 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  		config_socket_path = zbx_strdup(config_socket_path, "/tmp");
 +#endif
 +	}
++
++#if defined(_WINDOWS) && defined(HAVE_OPENIPMI)
++	/* The IPMI pollers are threads here and OpenIPMI is built to be driven by one: */
++	/* it is given no locks, and keeps state of its own that processes do not share */
++	/* but threads do. The log is not open yet; main() says so once it is.          */
++	if (1 < config_forks[ZBX_PROCESS_TYPE_IPMIPOLLER])
++	{
++		config_ipmi_pollers_requested = config_forks[ZBX_PROCESS_TYPE_IPMIPOLLER];
++		config_forks[ZBX_PROCESS_TYPE_IPMIPOLLER] = 1;
++	}
++#endif
  
  	if (0 != config_forks[ZBX_PROCESS_TYPE_IPMIPOLLER])
  		config_forks[ZBX_PROCESS_TYPE_IPMIMANAGER] = 1;
-@@ -1276,6 +1358,23 @@ static void	zbx_free_config(void)
+@@ -1276,6 +1373,23 @@ static void	zbx_free_config(void)
  	zbx_strarr_free(&config_telemetry_providers);
  }
  
@@ -930,7 +952,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  static void	zbx_on_exit(int ret, void *on_exit_args)
  {
  	zabbix_log(LOG_LEVEL_DEBUG, "zbx_on_exit() called with ret:%d", ret);
-@@ -1293,6 +1392,10 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
+@@ -1293,6 +1407,10 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
  	}
  #ifdef HAVE_PTHREAD_PROCESS_SHARED
  	zbx_locks_disable();
@@ -941,7 +963,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  #endif
  	zbx_free_metrics();
  	zbx_ipc_service_free_env();
-@@ -1306,6 +1409,9 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
+@@ -1306,6 +1424,9 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
  	zbx_pb_destroy();
  	zbx_free_configuration_cache();
  	zbx_db_close();
@@ -951,7 +973,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  
  	zbx_db_deinit();
  
-@@ -1342,7 +1448,21 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
+@@ -1342,7 +1463,21 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
  	zbx_config_tls_free(zbx_config_tls);
  	zbx_db_config_free(zbx_db_config);
  
@@ -974,7 +996,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  }
  
  /******************************************************************************
-@@ -1350,6 +1470,38 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
+@@ -1350,6 +1485,38 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
   * Purpose: executes proxy processes                                          *
   *                                                                            *
   ******************************************************************************/
@@ -1013,7 +1035,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  int	main(int argc, char **argv)
  {
  	static zbx_config_icmpping_t	config_icmpping = {
-@@ -1377,6 +1529,11 @@ int	main(int argc, char **argv)
+@@ -1377,6 +1544,11 @@ int	main(int argc, char **argv)
  	/* initialize libraries before using */
  	zbx_init_library_common(zabbix_log_impl, zbx_get_log_level_impl, get_zbx_progname, zbx_backtrace);
  	zbx_init_library_nix(get_zbx_progname, get_process_info_by_thread);
@@ -1025,7 +1047,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  	zbx_init_library_dbupgrade(get_zbx_program_type, get_zbx_config_timeout);
  	zbx_init_library_dbwrap(NULL, zbx_preprocess_item_value, zbx_preprocessor_flush);
  	zbx_init_library_icmpping(&config_icmpping);
-@@ -1389,6 +1546,12 @@ int	main(int argc, char **argv)
+@@ -1389,6 +1561,12 @@ int	main(int argc, char **argv)
  	zbx_init_library_preproc(preproc_prepare_value_proxy, preproc_flush_value_proxy);
  	zbx_init_library_eval(zbx_dc_get_expressions_by_name);
  
@@ -1038,7 +1060,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  	/* parse the command-line */
  	while ((char)EOF != (ch = (char)zbx_getopt_long(argc, argv, shortopts, longopts, NULL, &zbx_optarg,
  			&zbx_optind)))
-@@ -1425,6 +1588,24 @@ int	main(int argc, char **argv)
+@@ -1425,6 +1603,24 @@ int	main(int argc, char **argv)
  				opt_f++;
  				t.flags |= ZBX_TASK_FLAG_FOREGROUND;
  				break;
@@ -1063,7 +1085,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  			default:
  				zbx_print_usage(zbx_progname, usage_message);
  				zbx_exit(EXIT_FAILURE);
-@@ -1468,6 +1649,21 @@ int	main(int argc, char **argv)
+@@ -1468,6 +1664,21 @@ int	main(int argc, char **argv)
  	if (NULL == config_file)
  		config_file = zbx_strdup(NULL, DEFAULT_CONFIG_FILE);
  
@@ -1085,7 +1107,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  	/* required for simple checks */
  	zbx_init_metrics();
  	zbx_init_library_cfg(zbx_program_type, config_file);
-@@ -1504,6 +1700,24 @@ int	main(int argc, char **argv)
+@@ -1504,6 +1715,24 @@ int	main(int argc, char **argv)
  		zbx_exit(SUCCEED == ret ? EXIT_SUCCESS : EXIT_FAILURE);
  	}
  
@@ -1110,7 +1132,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  	return zbx_daemon_start(config_allow_root, config_user, t.flags, get_zbx_config_pid_file, zbx_on_exit,
  			log_file_cfg.log_type, log_file_cfg.log_file_name, NULL, get_zbx_threads, get_zbx_threads_num);
  }
-@@ -1593,10 +1807,44 @@ out:
+@@ -1593,10 +1822,44 @@ out:
  	zbx_exit(EXIT_FAILURE);
  }
  
@@ -1156,7 +1178,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  
  	zbx_thread_poller_args			poller_args =
  		{
-@@ -1778,20 +2026,18 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
+@@ -1778,20 +2041,18 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
  			.config_tls = zbx_config_tls
  		};
  
@@ -1179,7 +1201,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  	};
  
  #ifdef HAVE_APM
-@@ -1810,7 +2056,7 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
+@@ -1810,7 +2071,7 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
  
  	supervisor_args.unit_defs[ZBX_PROCESS_TYPE_APM_MANAGER] = (zbx_supervisor_unit_def_t){
  		.entry = zbx_apm_manager_thread,
@@ -1188,7 +1210,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  	};
  #endif
  
-@@ -1820,129 +2066,125 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
+@@ -1820,129 +2081,125 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
  	{
  		zbx_proc_info_t	*info = &processes->values[j];
  		int		i = info->index - 1;
@@ -1377,7 +1399,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  				break;
  		}
  	}
-@@ -1968,7 +2210,7 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+@@ -1968,7 +2225,7 @@ int	MAIN_ZABBIX_ENTRY(int flags)
  	zbx_socket_t				listen_sock = {0};
  	char					*error = NULL, *old_token = NULL;
  	int					i;
@@ -1386,7 +1408,22 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  	zbx_rtc_t				rtc;
  	zbx_timespec_t				rtc_timeout = {1, 0};
  	zbx_on_exit_args_t			exit_args = {.rtc = NULL, .listen_sock = NULL};
-@@ -2206,7 +2448,8 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+@@ -2083,6 +2340,14 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+ 
+ 	zabbix_log(LOG_LEVEL_INFORMATION, "using configuration file: %s", config_file);
+ 
++#if defined(_WINDOWS) && defined(HAVE_OPENIPMI)
++	if (0 != config_ipmi_pollers_requested)
++	{
++		zabbix_log(LOG_LEVEL_WARNING, "StartIPMIPollers is limited to 1 in this build: using 1 instead of %d",
++				config_ipmi_pollers_requested);
++	}
++#endif
++
+ #if defined(HAVE_GNUTLS) || defined(HAVE_OPENSSL)
+ 	if (SUCCEED != zbx_coredump_disable())
+ 	{
+@@ -2206,7 +2471,8 @@ int	MAIN_ZABBIX_ENTRY(int flags)
  	zbx_unset_exit_on_terminate(zbx_on_exit_rtc);
  
  	zbx_threads_num = zbx_supervisor_prepare(config_forks);
@@ -1396,7 +1433,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  	threads_flags = (int *)zbx_calloc(threads_flags, (size_t)zbx_threads_num, sizeof(int));
  
  	zbx_block_signals(&orig_mask);
-@@ -2351,6 +2594,17 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+@@ -2351,6 +2617,17 @@ int	MAIN_ZABBIX_ENTRY(int flags)
  		if (NULL != client)
  			zbx_ipc_client_release(client);
  
@@ -1414,7 +1451,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  		if (0 < (pid = waitpid((pid_t)-1, &i, WNOHANG)))
  		{
  			if (SUCCEED == zbx_child_cleanup(pid, zbx_threads, zbx_threads_num))
-@@ -2359,6 +2613,7 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+@@ -2359,6 +2636,7 @@ int	MAIN_ZABBIX_ENTRY(int flags)
  				break;
  			}
  		}
@@ -1422,7 +1459,7 @@ index d79e575fd3a9ff998218cb56e1e9e65cfc804de8..0b23c897d5b5e4acfbd6a6f5f44462f2
  
  		if (-1 == pid && EINTR != errno)
  		{
-@@ -2378,7 +2633,14 @@ out:
+@@ -2378,7 +2656,14 @@ out:
  
  	zbx_log_exit_signal();
  

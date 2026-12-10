@@ -12,12 +12,9 @@ Scope of this build
 -------------------
 
 Active and passive proxy, SQLite3 buffer, Zabbix agent checks, simple checks,
-ICMP ping, SNMP v1/v2c/v3 and trap reception, SSH, ODBC, VMware, trapper,
-preprocessing (including JavaScript), data sender and housekeeper. See
+ICMP ping, SNMP v1/v2c/v3 and trap reception, SSH, ODBC, VMware, IPMI,
+trapper, preprocessing (including JavaScript), data sender and housekeeper. See
 OPERATING_proxy for what each has been exercised against.
-
-Not included: IPMI. Its sources are still compiled and linked, but the
-internal HAVE_* guard leaves the check reporting as unsupported.
 
 Prerequisites
 -------------
@@ -31,6 +28,10 @@ Install the third-party libraries from the manifest in this directory:
     vcpkg install --triplet x64-windows-static
 
 That provides zlib, OpenSSL, PCRE2, libevent, SQLite3 and libcurl.
+
+Building needs the compiler of Visual Studio 2026 or later. The generated
+dbschema.c holds the SQLite schema as one string literal, which the 2022
+compiler refuses as too long (error C2026).
 
 Building from a git checkout
 ----------------------------
@@ -65,6 +66,34 @@ From a "x64 Native Tools Command Prompt", in build\win32\project:
         ZLIBINCDIR=%VCPKG%\include ZLIBLIBDIR=%VCPKG%\lib
 
 The binary is written to bin\win64\zabbix_proxy.exe.
+
+IPMI
+----
+
+IPMI checks need OpenIPMI, which vcpkg does not carry and which only knows
+Windows through MinGW. build_openipmi.bat, next to this file, builds it from
+its sources with MSVC as a static library, against the vcpkg OpenSSL:
+
+    build_openipmi.bat 2.0.39 <install dir> %VCPKG%
+
+It downloads the release, applies openipmi\openipmi-msvc.patch (a few lines
+in four files: no gcc statement expressions, nothing imported or exported
+from a DLL, struct timeval from Winsock, and one error Winsock does not report
+through errno) and leaves include\OpenIPMI and lib\OpenIPMI.lib under the
+install directory. Then add to the nmake command:
+
+        IPMIINCDIR=<install dir>\include IPMILIBDIR=<install dir>\lib
+
+Without them the proxy builds as before, and IPMI items are reported as
+unsupported.
+
+OpenIPMI does no I/O of its own: it runs on an "OS handler" that watches its
+sockets and runs its timers. The one it ships is built on signals and
+pselect() and is not built here; src\libs\zbxwin\ipmi_os_hnd_win.c takes its
+place. It has a test of its own, tests\ipmi_os_hnd_test.c, which needs
+OpenIPMI but not the proxy. tests\ipmi_check.py then drives a built proxy
+against a BMC simulated by OpenIPMI's ipmi_sim, started on Linux or under WSL
+with tests\ipmi_sim\run_ipmi_sim.sh.
 
 Notes
 -----

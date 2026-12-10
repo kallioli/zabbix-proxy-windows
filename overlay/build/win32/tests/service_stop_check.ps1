@@ -19,7 +19,10 @@ elevated; a developer running this by hand has to be too.
 param(
 	[Parameter(Mandatory = $true)][string] $Exe,
 	# How long the service may take to stop before it is declared stuck.
-	[int] $StopTimeout = 90
+	[int] $StopTimeout = 90,
+	# Lines added to the configuration, to stop a proxy with more of it running:
+	# -ExtraConfig 'StartIPMIPollers=1' brings up the IPMI manager and a poller.
+	[string[]] $ExtraConfig = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,7 +54,7 @@ $log = Join-Path $work 'zabbix_proxy.log'
 	'DebugLevel=4'
 	"DBName=$($work -replace '\\','/')/proxy.db"
 	'StartPingers=3'
-) | Set-Content -Encoding ASCII $conf
+) + $ExtraConfig | Set-Content -Encoding ASCII $conf
 
 $failures = @()
 

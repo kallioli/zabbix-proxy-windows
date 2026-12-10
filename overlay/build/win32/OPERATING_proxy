@@ -20,8 +20,8 @@ Active and passive proxy, SQLite3 buffer, Zabbix agent checks, simple checks,
 ICMP ping, SNMP v1/v2c/v3 (including v3 authPriv, SHA + AES), SNMP trap
 reception (via a bundled snmptrapd service), SSH checks (via libssh2), ODBC
 database monitor (via the Windows ODBC Driver Manager), VMware monitoring (via
-libxml2 and libcurl), trapper, preprocessing including JavaScript and XML XPath,
-data sender and housekeeper.
+libxml2 and libcurl), IPMI checks (via OpenIPMI), trapper, preprocessing
+including JavaScript and XML XPath, data sender and housekeeper.
 
 Collection has been driven end to end, against a real server, for: agent checks
 both passive and active, simple checks, trapper, dependent items, calculated
@@ -35,8 +35,10 @@ ExternalScripts in this file, and remote commands want AllowKey=system.run[*] on
 the agent that runs them. A log item must have its value type set to Log; given
 a numeric type it stays silent and reports nothing wrong.
 
-Not included: IPMI. Those checks are reported as unsupported rather than
-silently returning nothing.
+IPMI checks talk to the management controller of a server (iDRAC, iLO, any
+BMC) over the network, IPMI 1.5 or 2.0. They are off until you set
+StartIPMIPollers, exactly as on Linux, and they come with limits of their own
+that are worth reading before relying on them: see "IPMI" below.
 
 ODBC database monitor uses the ODBC Driver Manager that Windows ships (odbc32),
 so no extra library is bundled; install the per-database ODBC driver you need
@@ -107,6 +109,53 @@ shows ICMP items more than ten seconds late. Item parameters (count,
 interval, size, timeout, icmppingretry's retries and backoff) are applied as
 fping would apply them: the interval is the time between two packets to the
 same host, and a host that never answers costs the run no more than that.
+
+IPMI
+----
+
+The checks are Zabbix's own, on OpenIPMI 2.0.39 linked statically like
+everything else, and on the same OpenSSL the proxy uses for TLS, which is what
+IPMI 2.0 sessions (RMCP+) are authenticated and encrypted with. They have been
+driven end to end against OpenIPMI's simulated BMC: a threshold sensor and a
+discrete one read, over a session OpenIPMI negotiated and over one forced to
+IPMI 2.0. They have not been driven against real hardware; a real iDRAC or iLO
+may well behave differently from a simulator, and nothing here says otherwise.
+
+To turn them on:
+
+    StartIPMIPollers=1
+
+and declare the hosts' IPMI interfaces on the server as usual. The proxy sends
+to UDP 623 on each BMC, or to the port of the interface; nothing has to be
+opened inbound.
+
+One IPMI poller, and no more. A Unix proxy runs each IPMI poller as a process
+with an OpenIPMI of its own; here they would be threads sharing one, which
+OpenIPMI is not built for as this proxy uses it. A larger StartIPMIPollers is
+brought back to one, and the proxy says so when it starts:
+
+    StartIPMIPollers is limited to 1 in this build: using 1 instead of 5
+
+What that costs: the poller reads one BMC at a time. A BMC that is switched
+off or unreachable keeps it waiting for several seconds at every attempt, and
+the others are read late meanwhile. With one silent BMC beside a healthy one,
+the healthy one kept reporting; with many silent ones among many hosts, expect
+the IPMI queue to grow, where a Unix proxy would be given more pollers. Keep
+the number of IPMI hosts on one Windows proxy modest, disable hosts that are
+down for long, and watch the queue.
+
+A BMC that cannot be read is reported the way a Unix proxy reports it: the
+host's IPMI interface turns unavailable on the server, with
+
+    cannot connect to IPMI host: ...
+
+as the error. One that comes back is read again without restarting anything;
+measured with the simulator stopped for thirty seconds.
+
+The user names and passwords of the BMCs come from the server with the rest of
+the configuration and travel, inside the proxy, over the internal endpoints
+described under SocketDir. What is said there about who can reach them applies
+to these credentials.
 
 The workers Zabbix forks on Unix are threads here, in one process. Practical
 consequences: one entry in Task Manager rather than fifty, shared memory that is
@@ -373,6 +422,17 @@ almost nothing after start-up, so silence is good news.
     The agent is unreachable, or refuses this proxy's encryption. Reproduce it
     with zabbix_get from the proxy machine before suspecting the proxy.
 
+  StartIPMIPollers is limited to 1 in this build: using 1 instead of <n>
+
+    Not an error. This build runs a single IPMI poller whatever the setting;
+    see "IPMI" above for why, and for what it means when BMCs do not answer.
+
+  cannot connect to IPMI host: ...
+
+    The BMC did not answer, or refused the user name, the password or the
+    privilege level. Reproduce it with ipmitool from another machine before
+    suspecting the proxy, and check that UDP 623 gets through.
+
   unknown parameter "..." in config file
 
     A parameter name that does not exist in this version. The proxy names it
@@ -453,6 +513,13 @@ one with documented limits.
     zabbix[wcache,values] and the buffer file.
 
   * ProxyBufferMode=hybrid loses values under a heavy burst; see Configuring.
+
+  * IPMI has only met a simulated BMC. No iDRAC, iLO or other real controller
+    has been read by this build, and nothing has been measured with more than
+    a handful of IPMI hosts on the single poller.
+
+  * Stopping the service while an IPMI request is waiting for a BMC has not
+    been tested. The stop is tested with the IPMI workers running but idle.
 
   * Windows Server 2019 has not been exercised. Every check runs on Windows 11,
     on Windows Server 2022 Datacenter (10.0.20348) and on Windows Server 2025

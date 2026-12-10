@@ -56,7 +56,7 @@ major version (a 7.4 server takes a 7.4 proxy); pick the series accordingly.
 | Preprocessing, including JavaScript | Yes |
 | Runtime control (`-R config_cache_reload`, log levels) | Yes |
 | VMware monitoring | Built, not yet tested against a live vCenter |
-| IPMI | No, reported as unsupported |
+| IPMI (OpenIPMI, IPMI 1.5 and 2.0 over LAN) | Yes, one IPMI poller; tested against the OpenIPMI simulator, not yet against real hardware |
 
 Tested in CI on Windows Server 2022 and 2025: install, service start and stop,
 upgrade, end-to-end collection against a stand-in server, and the full proxy

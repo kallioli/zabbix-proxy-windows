@@ -162,6 +162,9 @@ $(RESOURCE_RES): $(RESOURCE_RC) $(RESOURCE_H) $(DESC_H)
 {..\..\..\src\libs\zbxipcservice}.c{..\..\..\src\libs\zbxipcservice}.o:
 	$(CC) $? /Fo"$@" $(CFLAGS)
 
+{..\..\..\src\libs\zbxipmi}.c{..\..\..\src\libs\zbxipmi}.o:
+	$(CC) $? /Fo"$@" $(CFLAGS)
+
 {..\..\..\src\libs\zbxjson}.c{..\..\..\src\libs\zbxjson}.o:
 	$(CC) $? /Fo"$@" $(CFLAGS)
 

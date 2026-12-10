@@ -23,6 +23,7 @@ defaults:
 env:
   VCPKG_TRIPLET: x64-windows-static
   NETSNMP_VERSION: 5.9.4
+  OPENIPMI_VERSION: 2.0.39
 
 jobs:
 
@@ -74,6 +75,75 @@ jobs:
           set VCPKG=%GITHUB_WORKSPACE%\vcpkg_installed\%VCPKG_TRIPLET%
           call overlay\build\win32\build_netsnmp.bat %NETSNMP_VERSION% "%GITHUB_WORKSPACE%\netsnmp_installed" "%VCPKG%"
 
+  # vcpkg has no OpenIPMI port either, and OpenIPMI itself only knows Windows
+  # through MinGW. The library the proxy's IPMI checks need is built here from
+  # its sources with MSVC and cached, keyed on the version, the build script and
+  # the patch and headers that go with it. It links the same vcpkg OpenSSL as
+  # the proxy, which is what gives it IPMI 2.0 (RMCP+).
+  openipmi:
+    name: OpenIPMI built for MSVC
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore OpenIPMI
+        id: cache-openipmi
+        uses: actions/cache@v4
+        with:
+          path: openipmi_installed
+          key: openipmi-${{ env.OPENIPMI_VERSION }}-${{ hashFiles('overlay/build/win32/build_openipmi.bat', 'overlay/build/win32/openipmi/**', 'overlay/build/win32/vcpkg.json') }}
+
+      - name: Restore third-party libraries
+        if: steps.cache-openipmi.outputs.cache-hit != 'true'
+        id: cache-vcpkg
+        uses: actions/cache/restore@v4
+        with:
+          path: vcpkg_installed
+          key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ hashFiles('overlay/build/win32/vcpkg.json') }}
+
+      - name: Install third-party libraries
+        if: steps.cache-openipmi.outputs.cache-hit != 'true' && steps.cache-vcpkg.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          "%VCPKG_INSTALLATION_ROOT%\vcpkg" install ^
+            --triplet %VCPKG_TRIPLET% ^
+            --x-manifest-root=overlay/build/win32 ^
+            --x-install-root=%GITHUB_WORKSPACE%\vcpkg_installed
+          if errorlevel 1 exit /b 1
+
+      # Built in the runner's temporary directory: the script leaves the archive
+      # and the source tree where it runs.
+      - name: Build OpenIPMI
+        if: steps.cache-openipmi.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSPATH=%%i
+          call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
+          set VCPKG=%GITHUB_WORKSPACE%\vcpkg_installed\%VCPKG_TRIPLET%
+          cd /d "%RUNNER_TEMP%"
+          call "%GITHUB_WORKSPACE%\overlay\build\win32\build_openipmi.bat" %OPENIPMI_VERSION% "%GITHUB_WORKSPACE%\openipmi_installed" "%VCPKG%"
+          if errorlevel 1 exit /b 1
+
+      # The library must offer every entry point the proxy calls; found here, a
+      # missing one costs a minute instead of a whole proxy build.
+      - name: Link against it
+        if: steps.cache-openipmi.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSPATH=%%i
+          call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
+          set VCPKG=%GITHUB_WORKSPACE%\vcpkg_installed\%VCPKG_TRIPLET%
+          cd /d "%RUNNER_TEMP%"
+          cl /nologo /MT /DOPENIPMI_STATIC /I"%GITHUB_WORKSPACE%\openipmi_installed\include" ^
+            "%GITHUB_WORKSPACE%\overlay\build\win32\openipmi\smoke.c" /Fesmoke.exe /Fosmoke.obj ^
+            "%GITHUB_WORKSPACE%\openipmi_installed\lib\OpenIPMI.lib" "%VCPKG%\lib\libcrypto.lib" ^
+            ws2_32.lib bcrypt.lib crypt32.lib advapi32.lib user32.lib
+          if errorlevel 1 exit /b 1
+
   linux:
     name: Linux build is not regressed
     runs-on: ubuntu-latest
@@ -92,7 +162,8 @@ jobs:
             autoconf automake libtool pkg-config gettext \
             libsqlite3-dev libssl-dev libpcre2-dev libevent-dev \
             libcurl4-openssl-dev zlib1g-dev libxml2-dev \
-            libpq-dev
+            libpq-dev \
+            libopenipmi-dev openipmi
 
       - name: Generate configure
         run: ./bootstrap.sh
@@ -117,7 +188,8 @@ jobs:
         run: |
           ./configure --quiet \
             --enable-proxy --enable-agent \
-            --with-sqlite3 --with-openssl --with-libpcre2 --with-libcurl
+            --with-sqlite3 --with-openssl --with-libpcre2 --with-libcurl \
+            --with-openipmi
           make -j"$(nproc)" 2>&1 | tail -40
           test -x src/zabbix_proxy/zabbix_proxy
           src/zabbix_proxy/zabbix_proxy -V | head -1
@@ -128,6 +200,15 @@ jobs:
         run: |
           python3 build/win32/tests/proxy_selftest.py \
             --exe src/zabbix_proxy/zabbix_proxy --timeout 120
+
+      # And the IPMI one, against a BMC simulated by OpenIPMI's ipmi_sim. What
+      # the Windows proxy is held to below is what this build does here.
+      - name: Collect over IPMI from a simulated BMC
+        run: |
+          sh build/win32/tests/ipmi_sim/run_ipmi_sim.sh start
+          python3 build/win32/tests/ipmi_check.py \
+            --exe src/zabbix_proxy/zabbix_proxy --bmc 127.0.0.1:9001 --timeout 150 \
+            --sim-control "sh build/win32/tests/ipmi_sim/run_ipmi_sim.sh"
 
   windows-agent:
     name: Windows agent is not regressed
@@ -178,7 +259,7 @@ jobs:
   asan:
     name: zabbix_proxy.exe under AddressSanitizer
     runs-on: windows-latest
-    needs: netsnmp
+    needs: [netsnmp, openipmi]
 
     steps:
       - uses: actions/checkout@v4
@@ -212,6 +293,13 @@ jobs:
           key: netsnmp-${{ env.NETSNMP_VERSION }}-${{ hashFiles('overlay/build/win32/build_netsnmp.bat', 'overlay/build/win32/vcpkg.json') }}
           fail-on-cache-miss: true
 
+      - name: Restore OpenIPMI
+        uses: actions/cache/restore@v4
+        with:
+          path: openipmi_installed
+          key: openipmi-${{ env.OPENIPMI_VERSION }}-${{ hashFiles('overlay/build/win32/build_openipmi.bat', 'overlay/build/win32/openipmi/**', 'overlay/build/win32/vcpkg.json') }}
+          fail-on-cache-miss: true
+
       - name: Generate the database schema source
         shell: bash
         run: perl create/bin/gen_schema.pl c > src/libs/zbxdbschema/dbschema.c
@@ -223,6 +311,7 @@ jobs:
           call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
           set VCPKG=%GITHUB_WORKSPACE%\vcpkg_installed\%VCPKG_TRIPLET%
           set NETSNMP=%GITHUB_WORKSPACE%\netsnmp_installed
+          set OPENIPMI=%GITHUB_WORKSPACE%\openipmi_installed
           cd build\win32\project
           nmake /f Makefile_proxy ^
             EXTRA_CFLAGS="/fsanitize=address" ^
@@ -235,6 +324,7 @@ jobs:
             CURLINCDIR=%VCPKG%\include CURLLIBDIR=%VCPKG%\lib ^
             ZLIBINCDIR=%VCPKG%\include ZLIBLIBDIR=%VCPKG%\lib ^
             SNMPINCDIR=%NETSNMP%\include SNMPLIBDIR=%NETSNMP%\lib ^
+            IPMIINCDIR=%OPENIPMI%\include IPMILIBDIR=%OPENIPMI%\lib ^
             SSHINCDIR=%VCPKG%\include SSHLIBDIR=%VCPKG%\lib ^
             LIBXML2INCDIR=%VCPKG%\include\libxml2 LIBXML2LIBDIR=%VCPKG%\lib
 
@@ -245,6 +335,25 @@ jobs:
           for /f "delims=" %%d in ('dir /b /s "%VSPATH%\clang_rt.asan_dynamic-x86_64.dll" 2^>nul') do copy /y "%%d" bin\win64\ >nul
           if not exist bin\win64\clang_rt.asan_dynamic-x86_64.dll for /f "delims=" %%d in ('dir /b /s "%ProgramFiles%\clang_rt.asan_dynamic-x86_64.dll" 2^>nul') do copy /y "%%d" bin\win64\ >nul
           dir /b bin\win64\*.dll
+
+      # The OS handler OpenIPMI runs on is this port's own code, and stands on
+      # its own: timers, sockets and the wait are tested without a proxy, here under the sanitizer.
+      - name: Test the IPMI OS handler
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSPATH=%%i
+          call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
+          set VCPKG=%GITHUB_WORKSPACE%\vcpkg_installed\%VCPKG_TRIPLET%
+          set OPENIPMI=%GITHUB_WORKSPACE%\openipmi_installed
+          cl /nologo /W3 /MT /fsanitize=address /DHAVE_OPENIPMI /D_WINDOWS /DOPENIPMI_STATIC ^
+            /I"%OPENIPMI%\include" /Iinclude ^
+            build\win32\tests\ipmi_os_hnd_test.c src\libs\zbxwin\ipmi_os_hnd_win.c ^
+            /Febin\win64\ipmi_os_hnd_test.exe /Fo"%RUNNER_TEMP%\\" ^
+            "%OPENIPMI%\lib\OpenIPMI.lib" "%VCPKG%\lib\libcrypto.lib" ^
+            ws2_32.lib bcrypt.lib crypt32.lib advapi32.lib user32.lib
+          if errorlevel 1 exit /b 1
+          bin\win64\ipmi_os_hnd_test.exe
+          if errorlevel 1 exit /b 1
 
       - name: Collect through a stand-in server
         run: python build/win32/tests/proxy_selftest.py --timeout 240
@@ -263,7 +372,7 @@ jobs:
   build:
     name: zabbix_proxy.exe (x64, MSVC)
     runs-on: windows-latest
-    needs: netsnmp
+    needs: [netsnmp, openipmi]
 
     steps:
       - uses: actions/checkout@v4
@@ -318,6 +427,13 @@ jobs:
           key: netsnmp-${{ env.NETSNMP_VERSION }}-${{ hashFiles('overlay/build/win32/build_netsnmp.bat', 'overlay/build/win32/vcpkg.json') }}
           fail-on-cache-miss: true
 
+      - name: Restore OpenIPMI
+        uses: actions/cache/restore@v4
+        with:
+          path: openipmi_installed
+          key: openipmi-${{ env.OPENIPMI_VERSION }}-${{ hashFiles('overlay/build/win32/build_openipmi.bat', 'overlay/build/win32/openipmi/**', 'overlay/build/win32/vcpkg.json') }}
+          fail-on-cache-miss: true
+
       - name: Generate the database schema source
         shell: bash
         run: |
@@ -331,6 +447,7 @@ jobs:
           call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
           set VCPKG=%GITHUB_WORKSPACE%\vcpkg_installed\%VCPKG_TRIPLET%
           set NETSNMP=%GITHUB_WORKSPACE%\netsnmp_installed
+          set OPENIPMI=%GITHUB_WORKSPACE%\openipmi_installed
           cd build\win32\project
           rem /K keeps going after a failed source file, so one run reports every
           rem compilation error instead of stopping at the first.
@@ -344,8 +461,28 @@ jobs:
             CURLINCDIR=%VCPKG%\include CURLLIBDIR=%VCPKG%\lib ^
             ZLIBINCDIR=%VCPKG%\include ZLIBLIBDIR=%VCPKG%\lib ^
             SNMPINCDIR=%NETSNMP%\include SNMPLIBDIR=%NETSNMP%\lib ^
+            IPMIINCDIR=%OPENIPMI%\include IPMILIBDIR=%OPENIPMI%\lib ^
             SSHINCDIR=%VCPKG%\include SSHLIBDIR=%VCPKG%\lib ^
             LIBXML2INCDIR=%VCPKG%\include\libxml2 LIBXML2LIBDIR=%VCPKG%\lib
+
+      # The OS handler OpenIPMI runs on is this port's own code, and stands on
+      # its own: timers, sockets and the wait are tested without a proxy.
+      - name: Test the IPMI OS handler
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSPATH=%%i
+          call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
+          set VCPKG=%GITHUB_WORKSPACE%\vcpkg_installed\%VCPKG_TRIPLET%
+          set OPENIPMI=%GITHUB_WORKSPACE%\openipmi_installed
+          cl /nologo /W3 /MT /DHAVE_OPENIPMI /D_WINDOWS /DOPENIPMI_STATIC ^
+            /I"%OPENIPMI%\include" /Iinclude ^
+            build\win32\tests\ipmi_os_hnd_test.c src\libs\zbxwin\ipmi_os_hnd_win.c ^
+            /Febin\win64\ipmi_os_hnd_test.exe /Fo"%RUNNER_TEMP%\\" ^
+            "%OPENIPMI%\lib\OpenIPMI.lib" "%VCPKG%\lib\libcrypto.lib" ^
+            ws2_32.lib bcrypt.lib crypt32.lib advapi32.lib user32.lib
+          if errorlevel 1 exit /b 1
+          bin\win64\ipmi_os_hnd_test.exe
+          if errorlevel 1 exit /b 1
 
       - name: Collect through a stand-in server
         run: python build/win32/tests/proxy_selftest.py --timeout 120
@@ -364,6 +501,15 @@ jobs:
         run: >
           build/win32/tests/service_stop_check.ps1
           -Exe (Resolve-Path bin/win64/zabbix_proxy.exe).Path
+
+      # Once more with the IPMI manager and a poller among the workers: they
+      # wait in OpenIPMI's event loop, which has to let a stop through.
+      - name: Stop it with the IPMI workers running
+        shell: pwsh
+        run: >
+          build/win32/tests/service_stop_check.ps1
+          -Exe (Resolve-Path bin/win64/zabbix_proxy.exe).Path
+          -ExtraConfig 'StartIPMIPollers=1'
 
       - name: Keep the crash dump of a stop that went wrong
         if: failure()
@@ -524,13 +670,58 @@ jobs:
           build/win32/tests/installer_check.ps1
           -Msi (Resolve-Path bin/win64/zabbix_proxy-$env:ZBX_VERSION-x64.msi).Path
 
+  # IPMI collection by the binary the build job produced. The BMC is OpenIPMI's
+  # simulator, which does not run on Windows: it is started in a WSL 1
+  # distribution, which shares the host's network, so the proxy reaches it on
+  # the loopback address. The scripts and configuration it needs are taken from
+  # overlay/, where they keep the line endings a Linux shell wants.
+  ipmi:
+    name: IPMI from a simulated BMC
+    needs: build
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The test reads the schema and its own scripts from the tree.
+      - name: Prepare the source tree
+        shell: bash
+        run: scripts/prepare.sh zabbix
+
+      - name: Take the binary the build job produced
+        uses: actions/download-artifact@v4
+        with:
+          name: zabbix_proxy-x64
+          path: zabbix/bin/win64
+
+      - name: Install a Linux distribution for the simulator
+        uses: Vampire/setup-wsl@v5
+        with:
+          distribution: Ubuntu-24.04
+          wsl-version: 1
+          additional-packages: openipmi
+
+      - name: Start the simulated BMC
+        shell: cmd
+        run: wsl sh overlay/build/win32/tests/ipmi_sim/run_ipmi_sim.sh start
+
+      # Five pollers are asked for, to see them brought back to one.
+      - name: Collect over IPMI
+        run: >
+          python zabbix/build/win32/tests/ipmi_check.py
+          --bmc 127.0.0.1:9001 --pollers 5 --timeout 150
+          --sim-control "wsl sh overlay/build/win32/tests/ipmi_sim/run_ipmi_sim.sh"
+
   # A tag v7.4.16-3 publishes the MSI that passed every job above, with its
   # checksum. The tag must match UPSTREAM_VERSION so a release can never ship a
   # binary built from another Zabbix version than its name says.
   release:
     name: Publish the release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows-agent, asan, build, windows-versions]
+    needs: [linux, windows-agent, asan, build, windows-versions, ipmi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
