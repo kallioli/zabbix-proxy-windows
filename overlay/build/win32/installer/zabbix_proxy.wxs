@@ -28,7 +28,12 @@
            Scope="perMachine"
            Compressed="yes">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Zabbix Proxy is already installed." />
+    <!-- AllowSameVersionUpgrades: a package rebuilt from the same Zabbix version
+         (a second release of it, a test build) has to replace the one installed.
+         Without it Windows Installer takes the two for unrelated products, leaves
+         the old binary where it is and reports success. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Zabbix Proxy is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="ProxyIcon" SourceFile="$(BinDir)\zabbix_proxy.exe" />
