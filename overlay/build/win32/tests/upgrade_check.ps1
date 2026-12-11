@@ -131,6 +131,13 @@ Note (1 -eq $after.Count) 'still one product registered' "found $($after.Count)"
 if ($after.Count -ge 1) {
 	Note ($after[0].DisplayVersion -eq $NewVersion) 'version is the new one' `
 		"$oldVersion -> $($after[0].DisplayVersion), expected $NewVersion"
+	# The version alone cannot tell two builds of one version apart. The key
+	# the product is registered under is its product code, which every build
+	# of the package has to itself.
+	if ($before.Count -ge 1) {
+		Note ($after[0].PSChildName -ne $before[0].PSChildName) 'the product registered is the new package' `
+			"still $($after[0].PSChildName)"
+	}
 }
 
 # The point of the whole exercise.

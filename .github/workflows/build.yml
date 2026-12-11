@@ -581,6 +581,31 @@ jobs:
           -NewMsi (Resolve-Path bin/win64/zabbix_proxy-$env:ZBX_NEXT_VERSION-x64.msi).Path
           -NewVersion $env:ZBX_NEXT_VERSION
 
+      # And a rebuild of the same version over itself: a second release of one
+      # Zabbix version, or a test build, has to replace the package installed and
+      # not sit unnoticed beside it. Each build of the package is a product of
+      # its own to Windows Installer, which is all this needs.
+      - name: Package the same version a second time
+        shell: cmd
+        run: |
+          cd build\win32\installer
+          wix build zabbix_proxy.wxs ^
+            -ext WixToolset.Util.wixext ^
+            -ext WixToolset.UI.wixext ^
+            -arch x64 ^
+            -d Version=%ZBX_MSI_VERSION% ^
+            -d BinDir=..\..\..\bin\win64 ^
+            -d ConfDir=..\..\..\conf ^
+            -o ..\..\..\bin\win64\zabbix_proxy-%ZBX_VERSION%-rebuild-x64.msi
+
+      - name: Replace a build by another of the same version
+        shell: pwsh
+        run: >
+          build/win32/tests/upgrade_check.ps1
+          -OldMsi (Resolve-Path bin/win64/zabbix_proxy-$env:ZBX_VERSION-x64.msi).Path
+          -NewMsi (Resolve-Path bin/win64/zabbix_proxy-$env:ZBX_VERSION-rebuild-x64.msi).Path
+          -NewVersion $env:ZBX_MSI_VERSION
+
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
