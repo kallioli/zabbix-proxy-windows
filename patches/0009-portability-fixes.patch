@@ -476,7 +476,7 @@ index d38c6a30ab7f07cbc7f52decc330401d61aabbff..16cedf2f4a817191ff92c64144bd0dbc
  #endif
  	return SUCCEED;
 diff --git a/src/libs/zbxvmware/vmware_perfcntr.c b/src/libs/zbxvmware/vmware_perfcntr.c
-index 58ae257de90fc9c7871cc8f42a1cc35b1ac62266..63c9c4fc730281bcbb1c6b47a77ba44e39dbd34d 100644
+index 58ae257de90fc9c7871cc8f42a1cc35b1ac62266..cc34221ecc3920244770b1de84039be1fc158838 100644
 --- a/src/libs/zbxvmware/vmware_perfcntr.c
 +++ b/src/libs/zbxvmware/vmware_perfcntr.c
 @@ -15,6 +15,7 @@
@@ -487,3 +487,14 @@ index 58ae257de90fc9c7871cc8f42a1cc35b1ac62266..63c9c4fc730281bcbb1c6b47a77ba44e
  
  #if defined(HAVE_LIBXML2) && defined(HAVE_LIBCURL)
  
+@@ -1334,7 +1335,9 @@ int	zbx_vmware_service_update_perf(zbx_vmware_service_t *service, const char *co
+ 	zbx_hashset_iter_t			iter;
+ 	zbx_vector_vmware_perf_data_ptr_t	perfdata;
+ 	zbx_vector_perf_available_ptr_t		perf_available;
+-	static ZBX_HTTPPAGE			page;	/* 173K */
++	/* static to keep it off the stack; per thread, since collectors are threads */
++	/* on Windows and each fills its own page                                   */
++	static ZBX_THREAD_LOCAL ZBX_HTTPPAGE	page;	/* 173K */
+ 	zbx_uint64_t				perf_data_sz = 0;
+ 
+ 	zabbix_log(LOG_LEVEL_DEBUG, "In %s() '%s'@'%s'", __func__, service->username, service->url);

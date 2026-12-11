@@ -1,0 +1,57 @@
+VMware: per-thread state in the collectors
+
+A VMware collector keeps state in static variables, which a process has
+to itself and threads share. The pool of event messages is created and
+destroyed around each event log update: with two collectors, one
+destroyed it while the other was filling it, and the proxy crashed in
+zbx_hashset_insert_ext() on a NULL function pointer. That pool, the
+flag carried between pages of events and the page buffer of the
+performance counters (in the portability patch, which owns that file)
+are now per thread.
+
+A collector that stops no longer cleans up libxml2 and libcurl for the
+whole process, whose other threads may still be using them.
+
+diff --git a/src/libs/zbxvmware/vmware_event.c b/src/libs/zbxvmware/vmware_event.c
+index e51cb704b7bd4eb8e7a5da1491b72be0eca0dfc7..e193c20c59fc325d54c3a90affd836d0cdbc1633 100644
+--- a/src/libs/zbxvmware/vmware_event.c
++++ b/src/libs/zbxvmware/vmware_event.c
+@@ -52,7 +52,10 @@ typedef struct
+ }
+ event_hostinfo_node_t;
+ 
+-static zbx_hashset_t	evt_msg_strpool;
++/* Created and destroyed around each event log update. A collector is a thread */
++/* on Windows: were the pool shared, one collector would destroy it under the  */
++/* hands of another that is still filling it.                                 */
++static ZBX_THREAD_LOCAL zbx_hashset_t	evt_msg_strpool;
+ 
+ /******************************************************************************
+  *                                                                            *
+@@ -780,7 +783,8 @@ static int	vmware_service_parse_event_data(zbx_vector_vmware_event_ptr_t *events
+ 	xmlXPathContext		*xpathCtx;
+ 	xmlXPathObject		*xpathObj;
+ 	xmlNodeSetPtr		nodeset;
+-	static int		is_clear = 0;
++	/* carried from one page of events to the next, within one collector */
++	static ZBX_THREAD_LOCAL int	is_clear = 0;
+ 
+ 	zabbix_log(LOG_LEVEL_DEBUG, "In %s() last_key:" ZBX_FS_UI64 " events:%d memory:" ZBX_FS_UI64, __func__,
+ 			last_key, events->values_num, *strpool_sz + vmware_service_evt_vector_memsize(events));
+diff --git a/src/libs/zbxvmware/vmware_manager.c b/src/libs/zbxvmware/vmware_manager.c
+index 3aa928912df718ead0b4c13bd42fe15e087a9690..27bb2b7a5c34bc6d84298e081bb8113fe1f85d5e 100644
+--- a/src/libs/zbxvmware/vmware_manager.c
++++ b/src/libs/zbxvmware/vmware_manager.c
+@@ -315,8 +315,12 @@ ZBX_THREAD_ENTRY(zbx_vmware_thread, args)
+ 	}
+ 
+ 	zbx_setproctitle("%s #%d [terminated]", get_process_type_string(process_type), process_num);
++#ifndef _WINDOWS
++	/* Both release state of the whole process. Here that process is the proxy, */
++	/* whose other threads may still be parsing XML or talking HTTP.            */
+ 	xmlCleanupParser();
+ 	zbx_curl_cleanup();
++#endif
+ 
+ 	while (1)
+ 		zbx_sleep(SEC_PER_MIN);

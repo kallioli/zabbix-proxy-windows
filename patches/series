@@ -8,3 +8,4 @@
 0008-sqlite-wal.patch
 0009-portability-fixes.patch
 0010-ipmi.patch
+0011-vmware-per-thread-state.patch
