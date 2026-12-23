@@ -4,10 +4,10 @@ Net-SNMP (built from source for MSVC) and libssh2 wired into pollers,
 preprocessing and the trap reader.
 
 diff --git a/src/libs/zbxpoller/checks_snmp.c b/src/libs/zbxpoller/checks_snmp.c
-index eb6ba64c9d47008f703445ba5ca80cce9f72bf6f..7d565aabae9faad12711afa67a69c6d592b830c4 100644
+index cd52e4c3a31eb4201147d28e661d8fbd0ba22044..ccfe67109c16bcc00ab8b6e9d3b43ee169799fde 100644
 --- a/src/libs/zbxpoller/checks_snmp.c
 +++ b/src/libs/zbxpoller/checks_snmp.c
-@@ -4266,17 +4266,23 @@ static int	zbx_snmp_process_standard(struct snmp_session *ss, const zbx_dc_item_
+@@ -4287,17 +4287,23 @@ static int	zbx_snmp_process_standard(struct snmp_session *ss, const zbx_dc_item_
   *******************************************************************************************/
  static void	zbx_init_snmp(const char *progname)
  {
@@ -31,7 +31,7 @@ index eb6ba64c9d47008f703445ba5ca80cce9f72bf6f..7d565aabae9faad12711afa67a69c6d5
  
  	netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID, NETSNMP_DS_LIB_DISABLE_PERSISTENT_LOAD, 1);
  	netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID, NETSNMP_DS_LIB_DISABLE_PERSISTENT_SAVE, 1);
-@@ -4284,7 +4290,9 @@ static void	zbx_init_snmp(const char *progname)
+@@ -4305,7 +4311,9 @@ static void	zbx_init_snmp(const char *progname)
  	init_snmp(progname);
  	zbx_snmp_init_done = 1;
  
@@ -41,7 +41,7 @@ index eb6ba64c9d47008f703445ba5ca80cce9f72bf6f..7d565aabae9faad12711afa67a69c6d5
  }
  
  /*******************************************************************************************
-@@ -4295,20 +4303,25 @@ static void	zbx_init_snmp(const char *progname)
+@@ -4316,20 +4324,25 @@ static void	zbx_init_snmp(const char *progname)
   *******************************************************************************************/
  static void	zbx_shutdown_snmp(const char *progname)
  {

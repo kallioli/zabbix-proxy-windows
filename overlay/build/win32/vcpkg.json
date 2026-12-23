@@ -1,6 +1,6 @@
 {
   "name": "zabbix-proxy-win",
-  "version-string": "8.0.0",
+  "version-string": "8.0.1",
   "description": "Third-party libraries required to build the Windows Zabbix proxy",
   "dependencies": [
     "zlib",

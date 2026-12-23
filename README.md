@@ -18,7 +18,7 @@ Download the MSI from the [latest release](../../releases/latest), then from an
 elevated prompt:
 
 ```powershell
-msiexec /i zabbix_proxy-8.0.0-x64.msi SERVER=zabbix.example.com HOSTNAME=proxy-site-a /qn
+msiexec /i zabbix_proxy-8.0.1-x64.msi SERVER=zabbix.example.com HOSTNAME=proxy-site-a /qn
 Start-Service "Zabbix Proxy"
 ```
 
@@ -129,7 +129,7 @@ newest release of its series, and for `main` against the next series too, so a
 breaking upstream change shows up before release day.
 
 Releases: on the branch of the series, push a tag `v<zabbix version>-<n>`
-(for example `v8.0.0-1` on `main`, `v7.4.17-1` on `7.4`); the tag must match
+(for example `v8.0.1-1` on `main`, `v7.4.17-1` on `7.4`); the tag must match
 the branch's `UPSTREAM_VERSION`. CI publishes the MSI once every job passes.
 Only a release from `main` is marked as the latest one.
 

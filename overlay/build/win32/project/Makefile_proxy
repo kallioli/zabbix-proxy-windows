@@ -130,6 +130,7 @@ OBJS = \
 	..\..\..\src\libs\zbxcrypto\hmac.o \
 	..\..\..\src\libs\zbxcrypto\rsa.o \
 	..\..\..\src\libs\zbxcurl\curl.o \
+	..\..\..\src\libs\zbxcurl\url.o \
 	..\..\..\src\libs\zbxdb\dbconn.o \
 	..\..\..\src\libs\zbxdb\dbconn_compat.o \
 	..\..\..\src\libs\zbxdb\dbinsert.o \

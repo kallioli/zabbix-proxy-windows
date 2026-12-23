@@ -93,7 +93,7 @@ index 4e88cb149880fe5ea0f7746bf49e65b7df3d15b0..7147110c3f52e9241cd4edbb846c5ff7
  typedef enum
  {
 diff --git a/src/libs/zbxcacheconfig/dbconfig.c b/src/libs/zbxcacheconfig/dbconfig.c
-index 5c7cf73b7986f568110e97ef5a2ce86cf1361bc8..481c49c5e4a9281226b87f819e3588d196e10d63 100644
+index 674bac061aaf7f19c2f23c32a90a09fa90c793e9..28733671c4fc4d2410cf372e06eb62f6bf87a442 100644
 --- a/src/libs/zbxcacheconfig/dbconfig.c
 +++ b/src/libs/zbxcacheconfig/dbconfig.c
 @@ -118,6 +118,10 @@ static int	dc_item_ref_compare(const void *d1, const void *d2)
@@ -146,7 +146,7 @@ index 5c7cf73b7986f568110e97ef5a2ce86cf1361bc8..481c49c5e4a9281226b87f819e3588d1
  		}
  	}
  
-@@ -1769,9 +1790,10 @@ static void	DCsync_hosts(zbx_dbsync_t *sync, zbx_uint64_t revision, zbx_vector_u
+@@ -1774,9 +1795,10 @@ static void	DCsync_hosts(zbx_dbsync_t *sync, zbx_uint64_t revision, zbx_vector_u
  		zbx_vector_ptr_destroy(&host->interfaces_v);
  		zbx_hashset_destroy(&host->items);
  		zbx_hashset_destroy(&host->groupids);
@@ -158,29 +158,12 @@ index 5c7cf73b7986f568110e97ef5a2ce86cf1361bc8..481c49c5e4a9281226b87f819e3588d1
 +		zbx_hashset_remove_direct(&config->hosts, host);
  	}
  
- 	zbx_vector_dc_host_ptr_destroy(&proxy_hosts);
-diff --git a/src/libs/zbxcacheconfig/proxy_group.c b/src/libs/zbxcacheconfig/proxy_group.c
-index 6822b5f170e82ba4e3922c3faa0256bdc992d5f7..9dbdefe916f465d20a7c30bdd8504aa164ab8745 100644
---- a/src/libs/zbxcacheconfig/proxy_group.c
-+++ b/src/libs/zbxcacheconfig/proxy_group.c
-@@ -323,9 +323,11 @@ void	dc_update_host_proxy(const char *host_old, const char *host_new)
- 			&hpi_local)))
- 	{
- 		dc_strpool_release(hpi->host);
-+		/* hpi is the hashset entry: take host_proxy out of it before */
-+		/* zbx_hashset_remove_direct() frees it                        */
-+		hpi_local.host_proxy = hpi->host_proxy;
- 		zbx_hashset_remove_direct(&get_dc_config()->host_proxy_index, hpi);
- 
--		hpi_local.host_proxy = hpi->host_proxy;
- 		hpi_local.host = dc_strpool_intern(host_new);
- 		zbx_hashset_insert(&get_dc_config()->host_proxy_index, &hpi_local, sizeof(hpi_local));
- 	}
+ 	zbx_vector_dc_host_proxy_ptr_destroy(&host_proxy_reindex);
 diff --git a/src/libs/zbxcacheconfig/user_macro.c b/src/libs/zbxcacheconfig/user_macro.c
-index 730edb15ded5a3bf15a8e04521a8ec5a709dcf70..dbb5335af4a9da1a39f54c721486382b22e22880 100644
+index 60a6a526619cd5e843abbefdf38d4630e81c78a8..cf10637a571dbcebe9e2e6fc1f3eab1b6b466c9f 100644
 --- a/src/libs/zbxcacheconfig/user_macro.c
 +++ b/src/libs/zbxcacheconfig/user_macro.c
-@@ -1484,8 +1484,12 @@ void	um_cache_remove_hosts(zbx_um_cache_t *cache, const zbx_vector_uint64_t *hos
+@@ -1490,8 +1490,12 @@ void	um_cache_remove_hosts(zbx_um_cache_t *cache, const zbx_vector_uint64_t *hos
  
  		if (NULL != (phost = (zbx_um_host_t **)zbx_hashset_search(&cache->hosts, &phostid)))
  		{
@@ -195,19 +178,19 @@ index 730edb15ded5a3bf15a8e04521a8ec5a709dcf70..dbb5335af4a9da1a39f54c721486382b
  	}
  }
 diff --git a/src/libs/zbxcachehistory/cachehistory.c b/src/libs/zbxcachehistory/cachehistory.c
-index 301b257a95bf073149e63943db1958f88f51586b..fed2c7a53226aefd80e9d060040dbc07b09af0f1 100644
+index 0b2e50318e55025e51646619af0d0bf853e3a9e3..13dafcdeae618e81de0e20a7c665834520a2fd4a 100644
 --- a/src/libs/zbxcachehistory/cachehistory.c
 +++ b/src/libs/zbxcachehistory/cachehistory.c
-@@ -54,6 +54,8 @@ static zbx_mutex_t	cache_lock = ZBX_MUTEX_NULL;
+@@ -50,6 +50,8 @@ static zbx_shmem_info_t	*trend_mem = NULL;
+ static zbx_mutex_t	cache_lock = ZBX_MUTEX_NULL;
  static zbx_mutex_t	trends_lock = ZBX_MUTEX_NULL;
- static zbx_mutex_t	cache_ids_lock = ZBX_MUTEX_NULL;
  
 +/* Scratch for whichever worker is building a statement. Workers are threads here, so this cannot be shared between */
 +/* them. */
  static ZBX_THREAD_LOCAL char	*sql = NULL;
  static ZBX_THREAD_LOCAL size_t	sql_alloc = 4 * ZBX_KIBIBYTE;
  
-@@ -155,6 +157,9 @@ typedef struct
+@@ -134,6 +136,9 @@ typedef struct
  }
  dc_item_value_t;
  
@@ -217,7 +200,7 @@ index 301b257a95bf073149e63943db1958f88f51586b..fed2c7a53226aefd80e9d060040dbc07
  static ZBX_THREAD_LOCAL char		*string_values = NULL;
  static ZBX_THREAD_LOCAL size_t		string_values_alloc = 0, string_values_offset = 0;
  static ZBX_THREAD_LOCAL dc_item_value_t	*item_values = NULL;
-@@ -205,8 +210,9 @@ void	zbx_dc_get_stats_all(zbx_wcache_info_t *wcache_info)
+@@ -184,8 +189,9 @@ void	zbx_dc_get_stats_all(zbx_wcache_info_t *wcache_info)
   ******************************************************************************/
  void	*zbx_dc_get_stats(int request)
  {

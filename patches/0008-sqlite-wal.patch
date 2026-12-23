@@ -4,10 +4,10 @@ History syncers are threads with their own connection; WAL lets one
 writer and the readers proceed together.
 
 diff --git a/src/libs/zbxdb/dbconn.c b/src/libs/zbxdb/dbconn.c
-index a8f5d9ca6e44500be5327b9b40323e4764786084..31d34dce1983a6c1c0deff43eab7ed675b5fe2f7 100644
+index 9dbb3f9a405ddbf9248bd36daf3a31779b8ad831..e12646653cdb54c1ea253da1ff436a51c021bf57 100644
 --- a/src/libs/zbxdb/dbconn.c
 +++ b/src/libs/zbxdb/dbconn.c
-@@ -772,6 +772,21 @@ out:
+@@ -776,6 +776,21 @@ out:
  	/* do not return SQLITE_BUSY immediately, wait for N ms */
  	sqlite3_busy_timeout(db->conn, SEC_PER_MIN * 1000);
  

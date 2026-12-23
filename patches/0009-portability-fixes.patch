@@ -140,10 +140,10 @@ index 34ef178fcf09034786781b08d5f7cd0c5c82606f..5b56da9c48096590373a0c79f975e0a9
  #	define ZBX_SOCKET_ERROR			INVALID_SOCKET
  #else
 diff --git a/src/libs/zbxcomms/tls_openssl.c b/src/libs/zbxcomms/tls_openssl.c
-index f2961f32b26d2a687579fd12a180a9cdbf08ad27..9ac13b00d893381d2c4476e423e15c7a304d66cb 100644
+index 6999f88cd0e8ed8d4d12ea88869e18fd7ed57567..e13d42f69f32f4fc7c7431ff6401d35c2d139480 100644
 --- a/src/libs/zbxcomms/tls_openssl.c
 +++ b/src/libs/zbxcomms/tls_openssl.c
-@@ -2098,7 +2098,8 @@ ssize_t	zbx_tls_write(zbx_socket_t *s, const char *buf, size_t len, short *event
+@@ -2130,7 +2130,8 @@ ssize_t	zbx_tls_write(zbx_socket_t *s, const char *buf, size_t len, short *event
  
  	while (1)
  	{
@@ -308,10 +308,10 @@ index 3f1470b94a60e2389d474e6f593d44d82a81c58d..dafbb78d7de880d5c45d9500f26d7d8f
  
 -#endif
 diff --git a/src/libs/zbxlog/log.c b/src/libs/zbxlog/log.c
-index 5aceb8c32c3283e71b5cdac592ce3733e0cfbdcd..bca53aeb309df3122d6baaa5d2f06f9138fed2e4 100644
+index 206fc17b53dc99d4cafa8d64e0ed10dcadb3445b..945b357ccceda1c177585e28961526a2898bbd9e 100644
 --- a/src/libs/zbxlog/log.c
 +++ b/src/libs/zbxlog/log.c
-@@ -853,7 +853,7 @@ const char	*zbx_get_log_component_name(void)
+@@ -876,7 +876,7 @@ const char	*zbx_get_log_component_name(void)
  	return log_component_name;
  }
  
@@ -320,7 +320,7 @@ index 5aceb8c32c3283e71b5cdac592ce3733e0cfbdcd..bca53aeb309df3122d6baaa5d2f06f91
  static const char	*zabbix_get_log_level_ref_string(int loglevel)
  {
  	switch (loglevel)
-@@ -1022,4 +1022,3 @@ void	zbx_change_component_log_level_silent(zbx_log_component_t *component, int d
+@@ -1045,4 +1045,3 @@ void	zbx_change_component_log_level_silent(zbx_log_component_t *component, int d
  			component->level += direction;
  	}
  }
@@ -463,10 +463,10 @@ index 7b4bdf715e70593187f26f31675471c7addb9546..9328782796bb8cb78827798d5fdb5863
  
  static zbx_tq_signal_type_t	tq_match_signal_type(int x)
 diff --git a/src/libs/zbxvault/vault.c b/src/libs/zbxvault/vault.c
-index c017d543ca8058ba53acc4ff4e73b2b22fa924d2..1ae358e7da4c7016aacd8cd509c2f94f7d32fb04 100644
+index d38c6a30ab7f07cbc7f52decc330401d61aabbff..16cedf2f4a817191ff92c64144bd0dbc358a2073 100644
 --- a/src/libs/zbxvault/vault.c
 +++ b/src/libs/zbxvault/vault.c
-@@ -377,7 +377,7 @@ int	zbx_vault_token_from_env_get(char **token, char **error)
+@@ -477,7 +477,7 @@ int	zbx_vault_token_from_env_get(char **token, char **error)
  	*token = zbx_strdup(NULL, ptr);
  	unsetenv("VAULT_TOKEN");
  #else
