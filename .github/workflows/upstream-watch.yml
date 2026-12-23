@@ -24,7 +24,7 @@ jobs:
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # One series per branch: main (the current line) and every branch named
       # like a series (7.4). Each is tried against the newest release of its
@@ -67,7 +67,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.pick.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ matrix.branch }}
 
@@ -103,7 +103,7 @@ jobs:
           cd zabbix
           git diff upstream > "$RUNNER_TEMP/port-on-${{ matrix.branch }}-${{ matrix.version }}.diff"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: steps.rebase.outputs.conflicts == 'yes'
         with:
           name: port-on-${{ matrix.branch }}-${{ matrix.version }}

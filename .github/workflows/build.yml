@@ -38,11 +38,11 @@ jobs:
         working-directory: .
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Restore Net-SNMP
         id: cache-netsnmp
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: netsnmp_installed
           key: netsnmp-${{ env.NETSNMP_VERSION }}-${{ hashFiles('overlay/build/win32/build_netsnmp.bat', 'overlay/build/win32/vcpkg.json') }}
@@ -50,7 +50,7 @@ jobs:
       - name: Restore third-party libraries
         if: steps.cache-netsnmp.outputs.cache-hit != 'true'
         id: cache-vcpkg
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: vcpkg_installed
           key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ hashFiles('overlay/build/win32/vcpkg.json') }}
@@ -79,7 +79,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Prepare the source tree
         working-directory: .
@@ -134,7 +134,7 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Prepare the source tree
         working-directory: .
@@ -143,7 +143,7 @@ jobs:
 
       - name: Restore third-party libraries
         id: cache-vcpkg
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: vcpkg_installed
           key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ hashFiles('overlay/build/win32/vcpkg.json') }}
@@ -181,7 +181,7 @@ jobs:
     needs: netsnmp
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Prepare the source tree
         working-directory: .
@@ -190,7 +190,7 @@ jobs:
 
       - name: Restore third-party libraries
         id: cache-vcpkg
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: vcpkg_installed
           key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ hashFiles('overlay/build/win32/vcpkg.json') }}
@@ -206,7 +206,7 @@ jobs:
           if errorlevel 1 exit /b 1
 
       - name: Restore Net-SNMP
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: netsnmp_installed
           key: netsnmp-${{ env.NETSNMP_VERSION }}-${{ hashFiles('overlay/build/win32/build_netsnmp.bat', 'overlay/build/win32/vcpkg.json') }}
@@ -251,7 +251,7 @@ jobs:
 
       - name: Upload the instrumented binary
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: zabbix_proxy-asan
           path: |
@@ -266,7 +266,7 @@ jobs:
     needs: netsnmp
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # ZBX_VERSION comes from UPSTREAM_VERSION and may be a pre-release
       # (8.0.0rc3): it names the files. An MSI version must be numeric, so
@@ -287,7 +287,7 @@ jobs:
 
       - name: Restore third-party libraries
         id: cache-vcpkg
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: vcpkg_installed
           key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ hashFiles('overlay/build/win32/vcpkg.json') }}
@@ -306,13 +306,13 @@ jobs:
       # ten minutes spent on dependencies must not be paid again.
       - name: Save third-party libraries
         if: steps.cache-vcpkg.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: vcpkg_installed
           key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ hashFiles('overlay/build/win32/vcpkg.json') }}
 
       - name: Restore Net-SNMP
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: netsnmp_installed
           key: netsnmp-${{ env.NETSNMP_VERSION }}-${{ hashFiles('overlay/build/win32/build_netsnmp.bat', 'overlay/build/win32/vcpkg.json') }}
@@ -367,7 +367,7 @@ jobs:
 
       - name: Keep the crash dump of a stop that went wrong
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: zabbix_proxy-stop-dump-${{ github.job }}
           path: ${{ runner.temp }}/zbx_stop_dumps/*.dmp
@@ -436,7 +436,7 @@ jobs:
           -NewVersion $env:ZBX_NEXT_VERSION
 
       - name: Upload installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: zabbix_proxy-msi
           path: zabbix/bin/win64/zabbix_proxy-${{ env.ZBX_VERSION }}-x64.msi
@@ -444,7 +444,7 @@ jobs:
 
       - name: Upload binary
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: zabbix_proxy-x64
           path: |
@@ -467,7 +467,7 @@ jobs:
         os: [windows-2022, windows-2025]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # The tests read the schema and their own scripts from the tree.
       - name: Prepare the source tree
@@ -478,13 +478,13 @@ jobs:
           echo "ZBX_VERSION=$(tr -d '[:space:]' < UPSTREAM_VERSION)" >> "$GITHUB_ENV"
 
       - name: Take the binary the build job produced
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: zabbix_proxy-x64
           path: zabbix/bin/win64
 
       - name: Take the installer the build job produced
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: zabbix_proxy-msi
           path: zabbix/bin/win64
@@ -512,7 +512,7 @@ jobs:
 
       - name: Keep the crash dump of a stop that went wrong
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: zabbix_proxy-stop-dump-${{ matrix.os }}
           path: ${{ runner.temp }}/zbx_stop_dumps/*.dmp
@@ -539,7 +539,7 @@ jobs:
         working-directory: .
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -552,7 +552,7 @@ jobs:
           esac
 
       - name: Take the installer the build job produced
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: zabbix_proxy-msi
           path: dist
