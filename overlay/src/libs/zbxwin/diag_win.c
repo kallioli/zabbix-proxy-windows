@@ -53,7 +53,7 @@
 #define DIAG_HELPER_NO_DUMP	5
 
 /* enough to read every stack, the globals, the handles and what the stacks point at, without the whole heap: */
-/* tens of megabytes for a proxy whose configuration cache alone can be gigabytes */
+/* a few megabytes for a proxy whose configuration cache alone can be gigabytes */
 #define DIAG_DUMP_TYPE		(MINIDUMP_TYPE)(MiniDumpWithDataSegs | MiniDumpWithHandleData |			\
 				MiniDumpWithUnloadedModules | MiniDumpWithIndirectlyReferencedMemory |		\
 				MiniDumpWithProcessThreadData | MiniDumpWithThreadInfo)
@@ -221,9 +221,21 @@ const char	*zbx_win_diag_thread_name(unsigned long thread_id, char *name, size_t
 	return name;
 }
 
+static const char	*diag_self_name(char *name, size_t name_size)
+{
+	return zbx_win_diag_thread_name(GetCurrentThreadId(), name, name_size);
+}
+
+/* a worker as the log shows it: the identifier its lines start with, then its name */
 static const char	*diag_handle_name(ZBX_THREAD_HANDLE thread, char *name, size_t name_size)
 {
-	return zbx_win_diag_thread_name(GetThreadId(thread), name, name_size);
+	char	registered[DIAG_NAME_LEN];
+	DWORD	tid = GetThreadId(thread);
+
+	zbx_snprintf(name, name_size, "%lu [%s]", (unsigned long)tid,
+			zbx_win_diag_thread_name(tid, registered, sizeof(registered)));
+
+	return name;
 }
 
 /******************************************************************************
@@ -535,9 +547,17 @@ static void	diag_crash_hook(struct _EXCEPTION_POINTERS *ep)
 /* A thread started by pthread_create(), by a library or by Windows itself has no __try block around it, and an */
 /* exception there used to end the proxy without a word in its log. The search continues afterwards, so Windows */
 /* Error Reporting still gets its turn. */
+static LPTOP_LEVEL_EXCEPTION_FILTER	diag_previous_filter = NULL;
+
 static LONG WINAPI	diag_unhandled_filter(struct _EXCEPTION_POINTERS *ep)
 {
-	return zbx_win_seh_handler(ep);
+	zbx_win_seh_handler(ep);
+
+	/* a sanitizer build installs a filter of its own before main() runs, and its report is the better one */
+	if (NULL != diag_previous_filter)
+		return diag_previous_filter(ep);
+
+	return EXCEPTION_CONTINUE_SEARCH;
 }
 
 static void	diag_report_abort(const char *what)
@@ -596,7 +616,7 @@ static void	diag_stop_tick(void)
  ******************************************************************************/
 static void	diag_stop_stuck(const ZBX_THREAD_HANDLE *threads, int threads_num, int timeout)
 {
-	char	name[DIAG_NAME_LEN];
+	char	name[DIAG_NAME_LEN + 16];
 	int	i;
 
 	zabbix_log(LOG_LEVEL_CRIT, "worker threads made no progress in %d seconds after the stop request:", timeout);
@@ -606,7 +626,7 @@ static void	diag_stop_stuck(const ZBX_THREAD_HANDLE *threads, int threads_num, i
 		if (ZBX_THREAD_HANDLE_NULL == threads[i])
 			continue;
 
-		zabbix_log(LOG_LEVEL_CRIT, "  thread %lu [%s] is still running", (unsigned long)GetThreadId(threads[i]),
+		zabbix_log(LOG_LEVEL_CRIT, "  thread %s is still running",
 				diag_handle_name(threads[i], name, sizeof(name)));
 	}
 
@@ -641,8 +661,8 @@ int	zbx_win_diag_helper(int argc, char **argv, int *exit_code)
 
 void	zbx_win_diag_install(void)
 {
-	static const zbx_thread_hooks_t	hooks = {zbx_win_diag_thread_begin, diag_handle_name, diag_stop_tick,
-			diag_stop_stuck};
+	static const zbx_thread_hooks_t	hooks = {zbx_win_diag_thread_begin, diag_handle_name, diag_self_name,
+			diag_stop_tick, diag_stop_stuck};
 
 	if (0 == GetModuleFileNameA(NULL, diag_exe, sizeof(diag_exe)) || sizeof(diag_exe) == strlen(diag_exe) + 1)
 		*diag_exe = '\0';
@@ -650,7 +670,7 @@ void	zbx_win_diag_install(void)
 	zbx_thread_set_hooks(&hooks);
 	zbx_win32_set_crash_hook(diag_crash_hook);
 
-	SetUnhandledExceptionFilter(diag_unhandled_filter);
+	diag_previous_filter = SetUnhandledExceptionFilter(diag_unhandled_filter);
 	signal(SIGABRT, diag_abort_handler);
 	_set_invalid_parameter_handler(diag_invalid_parameter);
 

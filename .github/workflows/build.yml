@@ -497,20 +497,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: zabbix_proxy-diag-${{ matrix.os }}
-          path: ${{ runner.temp }}/zbx_diag/
-          if-no-files-found: ignore
-
-      # Crashes a running proxy on purpose, after asking it for a thread report
-      # and a minidump: the reporting must work the day it is needed.
-      - name: Report on a proxy in trouble
-        shell: pwsh
-        run: python build/win32/tests/diag_check.py --artifacts "$env:RUNNER_TEMP/zbx_diag"
-
-      - name: Keep what the diagnostics check left behind
-        if: failure()
-        uses: actions/upload-artifact@v6
-        with:
           name: zabbix_proxy-diag-${{ github.job }}
           path: ${{ runner.temp }}/zbx_diag/
           if-no-files-found: ignore
@@ -713,6 +699,20 @@ jobs:
 
       - name: Collect through a stand-in server
         run: python build/win32/tests/proxy_selftest.py --timeout 120
+
+      # Crashes a running proxy on purpose, after asking it for a thread report
+      # and a minidump: the reporting must work the day it is needed.
+      - name: Report on a proxy in trouble
+        shell: pwsh
+        run: python build/win32/tests/diag_check.py --artifacts "$env:RUNNER_TEMP/zbx_diag"
+
+      - name: Keep what the diagnostics check left behind
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zabbix_proxy-diag-${{ matrix.os }}
+          path: ${{ runner.temp }}/zbx_diag/
+          if-no-files-found: ignore
 
       - name: Register a service the service manager will start
         shell: pwsh

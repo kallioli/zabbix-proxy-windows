@@ -253,10 +253,10 @@ index 69bf62f5d8fb64c83c0af20c8396d63b86dd8d60..b71aeff0cfae4a24608e074d396d4ff0
  
  /******************************************************************************
 diff --git a/src/libs/zbxthreads/threads.c b/src/libs/zbxthreads/threads.c
-index 954642b10d59b9886334ad9212e69eea6b90059f..f4f8d1083ac8150f157cdef50a385fb76d698244 100644
+index 954642b10d59b9886334ad9212e69eea6b90059f..5d1b01952c1d150ec5b999c734a60c57e58932ee 100644
 --- a/src/libs/zbxthreads/threads.c
 +++ b/src/libs/zbxthreads/threads.c
-@@ -18,12 +18,36 @@
+@@ -18,12 +18,41 @@
  #include "zbxwin32.h"
  #include "zbxlog.h"
  
@@ -265,6 +265,11 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..f4f8d1083ac8150f157cdef50a385fb7
 +void	zbx_thread_set_hooks(const zbx_thread_hooks_t *hooks)
 +{
 +	thread_hooks = hooks;
++}
++
++const zbx_thread_hooks_t	*zbx_thread_get_hooks(void)
++{
++	return thread_hooks;
 +}
 +
  static ZBX_THREAD_ENTRY(zbx_win_thread_entry, args)
@@ -293,7 +298,7 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..f4f8d1083ac8150f157cdef50a385fb7
  		return thread_args->entry(thread_args);
  	}
  	__except(zbx_win_seh_handler(GetExceptionInformation()))
-@@ -553,13 +577,65 @@ int	zbx_threads_kill_and_wait(ZBX_THREAD_HANDLE *threads, const int *threads_fla
+@@ -553,13 +582,65 @@ int	zbx_threads_kill_and_wait(ZBX_THREAD_HANDLE *threads, const int *threads_fla
  	threads_kill_and_wait(threads, threads_flags, threads_num, ZBX_THREAD_PRIORITY_NONE, ZBX_THREADS_STOP_IMMEDIATE,
  			0, NULL, &progress);
  #else
@@ -362,7 +367,7 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..f4f8d1083ac8150f157cdef50a385fb7
  	for (int i = 0; i < threads_num; i++)
  	{
  		if (ZBX_THREAD_HANDLE_NULL == threads[i])
-@@ -666,6 +742,58 @@ int	zbx_waitpid_nohang(ZBX_THREAD_HANDLE *threads, size_t threads_num)
+@@ -666,6 +747,57 @@ int	zbx_waitpid_nohang(ZBX_THREAD_HANDLE *threads, size_t threads_num)
  
  	return SUCCEED;
  }
@@ -401,10 +406,9 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..f4f8d1083ac8150f157cdef50a385fb7
 +		/* to the log rather than to stderr, which a service does not have */
 +		if (NULL != thread_hooks && NULL != thread_hooks->thread_name)
 +		{
-+			char	name[64];
++			char	name[96];
 +
-+			zabbix_log(LOG_LEVEL_CRIT, "worker thread %lu [%s] exited (exitcode:%lu).",
-+					(unsigned long)GetThreadId(threads[i]),
++			zabbix_log(LOG_LEVEL_CRIT, "worker thread %s exited (exitcode:%lu).",
 +					thread_hooks->thread_name(threads[i], name, sizeof(name)), (unsigned long)code);
 +		}
 +		else if (0 != code)

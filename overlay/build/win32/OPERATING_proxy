@@ -564,8 +564,8 @@ It will not stop
 
 Minidumps
 
-  A minidump is the Windows counterpart of a core file, without the heap: tens
-  of megabytes. One is written on a crash, on a stop that timed out, and on
+  A minidump is the Windows counterpart of a core file, without the heap: a
+  few megabytes. One is written on a crash, on a stop that timed out, and on
   request:
 
       zabbix_proxy.exe -c <config> -R minidump

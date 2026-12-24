@@ -20,7 +20,6 @@
 #include "zbxthreads.h"
 #include "zbxtime.h"
 #include "zbxlog.h"
-#include "zbxwindiag.h"
 
 #include <process.h>
 
@@ -186,13 +185,16 @@ zbx_pthread_ctx_t;
 /* _beginthreadex wants __stdcall and an unsigned result, POSIX wants a void pointer, so the entry point is wrapped */
 static unsigned __stdcall	pthread_entry(void *ctx_raw)
 {
-	zbx_pthread_ctx_t	ctx = *(zbx_pthread_ctx_t *)ctx_raw;
+	zbx_pthread_ctx_t		ctx = *(zbx_pthread_ctx_t *)ctx_raw;
+	const zbx_thread_hooks_t	*hooks;
 
 	zbx_free(ctx_raw);
 
-	/* the pools do not name their workers, so each is known by the thread that started it until it says */
-	/* otherwise                                                                                          */
-	zbx_win_diag_thread_begin(ctx.name);
+	/* The pools do not name their workers, so each is known by the thread that started it until it says */
+	/* otherwise. Through the hooks rather than directly: the agent links this file too, and names       */
+	/* nothing.                                                                                           */
+	if (NULL != (hooks = zbx_thread_get_hooks()) && NULL != hooks->thread_begin)
+		hooks->thread_begin(ctx.name);
 
 	/* the return value travels to pthread_join() as the thread exit code; the callers return small integers */
 	return (unsigned)(zbx_int64_t)ctx.start(ctx.arg);
@@ -203,6 +205,7 @@ int	pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)
 	zbx_pthread_ctx_t	*ctx;
 	unsigned		stacksize = 0, thrdaddr;
 	char			creator[40];
+	const zbx_thread_hooks_t	*hooks;
 
 	if (NULL != attr)
 		stacksize = (unsigned)attr->stacksize;
@@ -210,7 +213,12 @@ int	pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)
 	ctx = (zbx_pthread_ctx_t *)zbx_malloc(NULL, sizeof(zbx_pthread_ctx_t));
 	ctx->start = start;
 	ctx->arg = arg;
-	zbx_win_diag_thread_name(GetCurrentThreadId(), creator, sizeof(creator));
+
+	if (NULL != (hooks = zbx_thread_get_hooks()) && NULL != hooks->self_name)
+		hooks->self_name(creator, sizeof(creator));
+	else
+		zbx_strlcpy(creator, "unnamed", sizeof(creator));
+
 	zbx_snprintf(ctx->name, sizeof(ctx->name), "worker of %s", creator);
 
 	if (0 == (*thread = (pthread_t)_beginthreadex(NULL, stacksize, pthread_entry, ctx, 0, &thrdaddr)))

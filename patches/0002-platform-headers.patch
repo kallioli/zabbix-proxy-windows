@@ -240,7 +240,7 @@ index cec9b880b422fdd04d76bb3ed754a6e77ebf6496..716de9adc1543e9d8e443b4042c41e00
  
  #endif	/* ZABBIX_ZBXSELF_H */
 diff --git a/include/zbxthreads.h b/include/zbxthreads.h
-index a7cd50aa0b7b2c4b6a8760c9a8d7eb5fe1f7690e..9077dbfc56d67dfe20b889002bd467f82e88b7ea 100644
+index a7cd50aa0b7b2c4b6a8760c9a8d7eb5fe1f7690e..fa31d577e665bb997dbb12194710d184858a131e 100644
 --- a/include/zbxthreads.h
 +++ b/include/zbxthreads.h
 @@ -17,6 +17,14 @@
@@ -280,7 +280,7 @@ index a7cd50aa0b7b2c4b6a8760c9a8d7eb5fe1f7690e..9077dbfc56d67dfe20b889002bd467f8
  
  	#define ZBX_THREAD_ENTRY_POINTER(pointer_name)	\
  		unsigned (* pointer_name)(void *)
-@@ -106,9 +106,28 @@ typedef int	(*zbx_threads_progress_f)(void);
+@@ -106,9 +106,31 @@ typedef int	(*zbx_threads_progress_f)(void);
  int	zbx_threads_kill_and_wait(ZBX_THREAD_HANDLE *threads, const int *threads_flags, int threads_num, int timeout,
  		zbx_threads_progress_f progress_cb);
  
@@ -291,8 +291,10 @@ index a7cd50aa0b7b2c4b6a8760c9a8d7eb5fe1f7690e..9077dbfc56d67dfe20b889002bd467f8
 +{
 +	/* a worker has started; called in the new thread with "<process type> #<number>" */
 +	void		(*thread_begin)(const char *name);
-+	/* the name a worker was given */
++	/* a worker as the log shows it: its thread identifier and the name it was given */
 +	const char	*(*thread_name)(ZBX_THREAD_HANDLE thread, char *name, size_t name_size);
++	/* the name of the calling thread */
++	const char	*(*self_name)(char *name, size_t name_size);
 +	/* called every few seconds while the workers are being waited for at shutdown */
 +	void		(*stop_tick)(void);
 +	/* the workers still in the list made no progress for timeout seconds after being asked to stop */
@@ -300,7 +302,8 @@ index a7cd50aa0b7b2c4b6a8760c9a8d7eb5fe1f7690e..9077dbfc56d67dfe20b889002bd467f8
 +}
 +zbx_thread_hooks_t;
 +
-+void	zbx_thread_set_hooks(const zbx_thread_hooks_t *hooks);
++void				zbx_thread_set_hooks(const zbx_thread_hooks_t *hooks);
++const zbx_thread_hooks_t	*zbx_thread_get_hooks(void);
 +#endif
 +
  #if !defined(_WINDOWS) && !defined(__MINGW32__)
