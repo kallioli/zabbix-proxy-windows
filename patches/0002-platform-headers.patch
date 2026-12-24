@@ -240,7 +240,7 @@ index cec9b880b422fdd04d76bb3ed754a6e77ebf6496..716de9adc1543e9d8e443b4042c41e00
  
  #endif	/* ZABBIX_ZBXSELF_H */
 diff --git a/include/zbxthreads.h b/include/zbxthreads.h
-index a7cd50aa0b7b2c4b6a8760c9a8d7eb5fe1f7690e..b1da6d2649d6bd35f0c8aca7d53a3b9bb0b4a04c 100644
+index a7cd50aa0b7b2c4b6a8760c9a8d7eb5fe1f7690e..9077dbfc56d67dfe20b889002bd467f82e88b7ea 100644
 --- a/include/zbxthreads.h
 +++ b/include/zbxthreads.h
 @@ -17,6 +17,14 @@
@@ -280,8 +280,29 @@ index a7cd50aa0b7b2c4b6a8760c9a8d7eb5fe1f7690e..b1da6d2649d6bd35f0c8aca7d53a3b9b
  
  	#define ZBX_THREAD_ENTRY_POINTER(pointer_name)	\
  		unsigned (* pointer_name)(void *)
-@@ -108,7 +108,7 @@ int	zbx_threads_kill_and_wait(ZBX_THREAD_HANDLE *threads, const int *threads_fla
+@@ -106,9 +106,28 @@ typedef int	(*zbx_threads_progress_f)(void);
+ int	zbx_threads_kill_and_wait(ZBX_THREAD_HANDLE *threads, const int *threads_flags, int threads_num, int timeout,
+ 		zbx_threads_progress_f progress_cb);
  
++#if defined(_WINDOWS) || defined(__MINGW32__)
++/* What a program whose workers are threads wants to know about them, and the agent does not: the proxy sets */
++/* these, see src/libs/zbxwin/diag_win.c. Any of them may be NULL. */
++typedef struct
++{
++	/* a worker has started; called in the new thread with "<process type> #<number>" */
++	void		(*thread_begin)(const char *name);
++	/* the name a worker was given */
++	const char	*(*thread_name)(ZBX_THREAD_HANDLE thread, char *name, size_t name_size);
++	/* called every few seconds while the workers are being waited for at shutdown */
++	void		(*stop_tick)(void);
++	/* the workers still in the list made no progress for timeout seconds after being asked to stop */
++	void		(*stop_stuck)(const ZBX_THREAD_HANDLE *threads, int threads_num, int timeout);
++}
++zbx_thread_hooks_t;
++
++void	zbx_thread_set_hooks(const zbx_thread_hooks_t *hooks);
++#endif
++
  #if !defined(_WINDOWS) && !defined(__MINGW32__)
  void	zbx_thread_exec_and_wait(void (*func)(void), int timeout, zbx_threads_progress_f progress_cb);
 -void	zbx_pthread_init_attr(pthread_attr_t *attr);
@@ -308,11 +329,25 @@ index 243143d91a07487c5c94d561d3bfe48814f58a78..143c59f8bc635b57cfdd052cef5a9022
  
  #define ZBX_UNKNOWN_STR		"ZBX_UNKNOWN"	/* textual representation of ZBX_UNKNOWN */
  #define ZBX_UNKNOWN_STR_LEN	ZBX_CONST_STRLEN(ZBX_UNKNOWN_STR)
+diff --git a/include/zbxwin32.h b/include/zbxwin32.h
+index 407ef4e889a804bfa17181686fe1ce18a873a234..7746b6297f6d419602ed6d1fb7b0834590e39b77 100644
+--- a/include/zbxwin32.h
++++ b/include/zbxwin32.h
+@@ -104,6 +104,9 @@ DWORD		zbx_get_builtin_counter_index(zbx_builtin_counter_ref_t counter_ref);
+ wchar_t		*zbx_get_all_counter_names(HKEY reg_key, wchar_t *reg_value_name);
+ 
+ LONG		zbx_win_seh_handler(struct _EXCEPTION_POINTERS *ep);
++
++typedef void	(*zbx_win_crash_hook_f)(struct _EXCEPTION_POINTERS *ep);
++void		zbx_win32_set_crash_hook(zbx_win_crash_hook_f hook);
+ #ifdef _M_X64
+ LONG		zbx_win_veh_handler(struct _EXCEPTION_POINTERS *ep);
+ #endif /* _M_X64 */
 diff --git a/include/zbxwinservice.h b/include/zbxwinservice.h
-index 70350dc53acab5b69de4ed48982589d0640e2829..ffa9d5f740638e800ec1349278dbccb7a064e1dd 100644
+index 70350dc53acab5b69de4ed48982589d0640e2829..807945f0b70efca008b112ffcd0e3ce68ba96216 100644
 --- a/include/zbxwinservice.h
 +++ b/include/zbxwinservice.h
-@@ -26,10 +26,14 @@
+@@ -26,10 +26,15 @@
  #define ZBX_SERVICE_STARTUP_MANUAL	"manual"
  #define ZBX_SERVICE_STARTUP_DISABLED	"disabled"
  
@@ -324,6 +359,7 @@ index 70350dc53acab5b69de4ed48982589d0640e2829..ffa9d5f740638e800ec1349278dbccb7
  void	zbx_service_start(int flags);
 +void	zbx_service_stop_from_main_thread(void);
 +void	zbx_service_report_stop_pending(void);
++void	zbx_service_report_stop_failed(unsigned long error);
 +void	zbx_service_set_stop_notify(void (*cb)(void));
  
  int	ZabbixCreateService(const char *path, const char *config_file, unsigned int flags);

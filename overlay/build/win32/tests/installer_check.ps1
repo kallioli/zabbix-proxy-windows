@@ -204,6 +204,18 @@ Note ($svc -and $svc.Status -eq 'Running') 'service still running' $(if ($svc) {
 Note (Test-Path (Join-Path $data 'zabbix_proxy.log')) 'writes its log under ProgramData'
 Note (Test-Path (Join-Path $data 'zabbix_proxy.db'))  'writes its database under ProgramData'
 
+# The day the proxy misbehaves is not the day to find out that the tools for it
+# were never installed, or cannot reach a service running as LocalSystem.
+$installed = 'C:\Program Files\Zabbix Proxy'
+Note (Test-Path (Join-Path $installed 'zabbix_proxy_support.ps1')) 'support script installed'
+$wer = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\zabbix_proxy.exe' -ErrorAction SilentlyContinue
+Note ($wer -and $wer.DumpFolder) 'Windows Error Reporting keeps crash dumps of the proxy'
+if ($svc -and $svc.Status -eq 'Running') {
+	$threads = & (Join-Path $installed 'zabbix_proxy.exe') -c (Join-Path $installed 'zabbix_proxy.conf') -R thread_report 2>&1 | Out-String
+	Note (0 -eq $LASTEXITCODE -and $threads -match '\[trapper #1\]') 'thread report of the running service' `
+		(($threads -split "`r?`n" | Where-Object { $_ } | Select-Object -First 1))
+}
+
 # When it did not come up, its own log is where the reason is - and nothing
 # rolls back now, so the log is still there to read.
 if (-not ($svc -and $svc.Status -eq 'Running')) {

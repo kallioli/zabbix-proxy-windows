@@ -324,6 +324,30 @@
               Source="..\OPERATING_proxy" KeyPath="yes" />
       </Component>
 
+      <!-- What an operator runs when the proxy misbehaves: one zip with the
+           thread report, the log, the configuration without its secrets, the
+           service state and the events. OPERATING.txt says when. -->
+      <Component Id="ProxySupportScript" Guid="5c0e8d21-9b47-4a3f-b6d2-3e7f1a94c058">
+        <File Id="zabbix_proxy_support.ps1" Name="zabbix_proxy_support.ps1"
+              Source="..\tools\zabbix_proxy_support.ps1" KeyPath="yes" />
+      </Component>
+      <!--
+        The proxy has its own minidump written when it crashes, but only for a
+        crash it gets to see. A stack overflow, a corrupted heap or a /GS check
+        end the process from inside Windows without calling any handler of
+        ours. Windows Error Reporting sees those too, and with these values it
+        keeps a minidump of them in the same directory as the proxy's own. The
+        key is per executable name, so nothing else on the machine is affected,
+        and it goes away with the package.
+      -->
+      <Component Id="ProxyCrashDumps" Guid="b3d6f0a7-1e52-4c89-a4f3-6d2b8e0c7a19">
+        <RegistryKey Root="HKLM"
+                     Key="SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\zabbix_proxy.exe">
+          <RegistryValue Name="DumpFolder" Type="expandable" Value="[DataFolder]" KeyPath="yes" />
+          <RegistryValue Name="DumpCount" Type="integer" Value="3" />
+          <RegistryValue Name="DumpType" Type="integer" Value="1" />
+        </RegistryKey>
+      </Component>
       <!--
         The SNMP trap receiver. The proxy's own "SNMP trapper" only reads a
         file; something has to receive the traps on UDP 162 and write that file,

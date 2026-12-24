@@ -29,6 +29,22 @@ and the SQLite buffer in `%ProgramData%\Zabbix Proxy`. Upgrades keep your edited
 
 The binary is not code-signed yet: check it against `SHA256SUMS` in the release.
 
+## When it misbehaves
+
+The proxy is one process whose workers are threads, so it carries its own
+diagnostics. From an elevated prompt, in `%ProgramFiles%\Zabbix Proxy`:
+
+```powershell
+.\zabbix_proxy.exe -c zabbix_proxy.conf -R thread_report   # who each thread is, where it is; works on a hung proxy
+.\zabbix_proxy.exe -c zabbix_proxy.conf -R minidump        # a dump beside the log
+.\zabbix_proxy_support.ps1                                 # one zip to attach to an issue
+```
+
+A crash writes the exception, the thread and a backtrace to the log and leaves
+a minidump in `%ProgramData%\Zabbix Proxy`. Each release ships the matching
+symbols as `zabbix_proxy-<version>-x64-symbols.zip`. The operator guide has the
+details under "When the proxy itself is the problem".
+
 ## Supported Zabbix series
 
 One branch per Zabbix series, each with its own pinned version, overlay and
@@ -55,12 +71,15 @@ major version (a 7.4 server takes a 7.4 proxy); pick the series accordingly.
 | SSH, ODBC, LDAP checks | Yes |
 | Preprocessing, including JavaScript | Yes |
 | Runtime control (`-R config_cache_reload`, log levels) | Yes |
+| Crash reports: named threads, backtrace in the log, minidump | Yes |
+| Thread report and minidump of a running or hung proxy (`-R thread_report`, `-R minidump`) | Yes |
 | VMware monitoring | Built, not yet tested against a live vCenter |
 | IPMI (OpenIPMI, IPMI 1.5 and 2.0 over LAN) | Yes, one IPMI poller; tested against the OpenIPMI simulator, not yet against real hardware |
 
 Tested in CI on Windows Server 2022 and 2025: install, service start and stop,
-upgrade, end-to-end collection against a stand-in server, and the full proxy
-under AddressSanitizer.
+upgrade, end-to-end collection against a stand-in server, a deliberate crash
+that must leave a report and a minidump, and the full proxy under
+AddressSanitizer.
 
 The operator guide, with every log message the port can emit, is in
 [`overlay/build/win32/OPERATING_proxy`](overlay/build/win32/OPERATING_proxy).

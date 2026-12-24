@@ -217,7 +217,9 @@ running whichever way you installed:
 
     sc failure "Zabbix Proxy" reset= 86400 actions= restart/60000/restart/60000
 
-That restarts the service twice, a minute apart, before giving up.
+That restarts the service twice, a minute apart, before giving up. Do it on
+any proxy you depend on: it is what turns a crash into a gap of a minute, with
+a minidump left behind to explain it, instead of an outage until someone looks.
 
 Stopping is ordinary: Stop-Service, sc stop or a reboot. The proxy answers the
 request on its main thread the way the Unix build answers SIGTERM: the workers
@@ -244,11 +246,15 @@ Installed by the MSI:
         zabbix_proxy.exe
         zabbix_proxy.conf              yours, left alone by an upgrade
         zabbix_proxy.conf.example      reference, refreshed by an upgrade
+        zabbix_proxy_support.ps1       collects a diagnostic archive, see
+                                       "When the proxy itself is the problem"
 
     %ProgramData%\Zabbix Proxy\
         zabbix_proxy.db                the buffer
         zabbix_proxy.log
         zabbix_proxy_*.sock            see SocketDir below
+        zabbix_proxy_*.dmp             minidumps, only after a crash or on
+                                       request; the last five are kept
 
 The data directory is deliberately outside Program Files: the service account
 has to write there, and a service account writing into Program Files is a
@@ -371,6 +377,10 @@ Runtime control
 These reach the running proxy through SocketDir, so the config passed to `-R`
 must be the one the proxy is running with.
 
+Two more options exist only in this build and work differently: thread_report
+and minidump do not ask the proxy anything, they look at it from the outside.
+They are described under "When the proxy itself is the problem".
+
 The log level options reach every worker subscribed to the runtime control
 service and say so for the rest. Targeting one worker by process id has no
 meaning here: they are threads of a single process and no signal can single one
@@ -452,6 +462,148 @@ almost nothing after start-up, so silence is good news.
     sizes are 32-bit. The proxy refuses it before allocating for it instead of
     truncating. A configuration that large means far too many hosts on one
     proxy; split them over several proxies.
+
+
+When the proxy itself is the problem
+------------------------------------
+
+The messages above are the proxy telling you about its surroundings. This
+section is for the other case: the proxy crashed, stopped collecting without
+saying why, or will not stop.
+
+On Unix each worker is a process: ps shows which one is busy, a core file shows
+where one died. Here the workers are threads of one process, so the proxy
+carries the equivalent itself. Every thread has a name, the names the Unix
+build shows in ps ("poller #3", "history syncer #1"); the number at the start
+of each log line is the identifier of the thread that wrote it; and start-up
+says where the rest goes:
+
+    process 4812 on Windows 10.0 build 20348; minidumps go to
+    "C:\ProgramData\Zabbix Proxy", the last 5 are kept; symbols not installed,
+    backtraces will show addresses
+
+It collects nothing
+
+  Ask what the threads are doing, from an elevated prompt:
+
+      zabbix_proxy.exe -c <config> -R thread_report
+
+  This does not go through the proxy: a second process opens the first, reads
+  each thread's name, processor time and stack, and prints them. It therefore
+  works on a proxy that is deadlocked, which is when it is needed. Each thread
+  is paused for the few milliseconds reading its stack takes.
+
+      thread 6120 [poller #3] cpu user 0.421 s, kernel 0.203 s
+        #0  ntdll!NtWaitForSingleObject+0x14
+        #1  KERNELBASE!SleepEx+0x9e
+        #2  zabbix_proxy!zbx_sleep_loop+0x5d
+
+  Run it twice, ten seconds apart. A thread whose processor time grows and
+  whose stack changes is working. One that sits in the same place both times
+  with no processor time is waiting; if several wait in a lock function, the
+  one that is not waiting but never moves is usually the one holding it.
+
+  It looks at the "Zabbix Proxy" service. For a proxy started from a console,
+  name the process: -R thread_report=<pid>.
+
+It crashed
+
+  The log has the exception, the thread it happened in, where the minidump
+  went, then the registers and a backtrace:
+
+      Unhandled exception c0000005 detected at 0x00007FF6A1B2C3D4. Crashing ...
+      the exception is in thread 6120 [poller #3]
+      minidump written to "C:\ProgramData\Zabbix Proxy\
+          zabbix_proxy_20260114-031502-1_4812_crash.dmp"
+      ====== Fatal information: ======
+      ...
+      === Backtrace: ===
+
+  The same is written when the C runtime ends the process on its own account,
+  under one of
+
+      abort() called in thread 6120 [poller #3]. Crashing ...
+      invalid argument passed to a C runtime function in thread ...
+
+  If the minidump could not be written the log says "no minidump:" and why.
+
+  Some crashes never reach the proxy's own handler: a stack overflow and a
+  corrupted heap end the process from inside Windows. For those the installer
+  asks Windows Error Reporting to keep a dump, in the same directory, named
+  zabbix_proxy.exe.<pid>.dmp, and the Application event log has event 1000.
+  A proxy registered by hand with -i does not have that; the values to create
+  are under HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\
+  LocalDumps\zabbix_proxy.exe (DumpFolder, DumpCount, DumpType=1).
+
+  After a crash the service is restarted only if you configured the recovery
+  actions; see Installing.
+
+A worker ended
+
+      worker thread 6120 [poller #3] exited (exitcode:1).
+      a worker thread has terminated unexpectedly
+
+  A worker gave up, and said why a few lines earlier under the same thread
+  identifier. The proxy then shuts down in order and exits with a failure
+  status, which is what lets the recovery actions restart it.
+
+It will not stop
+
+  The proxy asks its workers to finish and waits. If none of them has finished
+  and the history cache has not moved for two minutes, it stops waiting:
+
+      worker threads made no progress in 120 seconds after the stop request:
+        thread 6120 [poller #3] is still running
+      minidump written to "...zabbix_proxy_..._stop-timeout.dmp"
+      exiting; history cache and proxy buffer will not be synced to database
+
+  The values still in memory are lost, as they are when a Unix proxy has to
+  kill its workers. When the stop was yours, the service manager is told the
+  stop failed (event 7023) rather than left to think the proxy crashed, so the
+  recovery actions do not start it again.
+
+Minidumps
+
+  A minidump is the Windows counterpart of a core file, without the heap: tens
+  of megabytes. One is written on a crash, on a stop that timed out, and on
+  request:
+
+      zabbix_proxy.exe -c <config> -R minidump
+
+  It is always written by a second process, never by the proxy that is in
+  trouble. The files are named zabbix_proxy_<date>-<time>-<n>_<pid>_<reason>.dmp
+  with reason one of crash, abort, stop-timeout, request, and the oldest are
+  removed past five.
+
+  A minidump holds memory of the proxy. That can include a pre-shared key, an
+  SNMP community or a password that happened to be on a stack. The files are
+  created readable by the system and the administrators only; treat them like
+  the PSK file when you send one to somebody.
+
+  To read one you need the symbols of the exact binary that wrote it. Every
+  release carries them as zabbix_proxy-<version>-x64-symbols.zip. Then, with
+  the Debugging Tools for Windows:
+
+      cdb -z <file>.dmp -y <folder with zabbix_proxy.pdb> -c "!analyze -v; ~*k; q"
+
+  Unpacking zabbix_proxy.pdb beside zabbix_proxy.exe is optional and has one
+  effect: the backtrace in the log and the stacks of thread_report show
+  function names and source lines instead of addresses. Start-up says which
+  it found.
+
+Asking for help
+
+  From an elevated PowerShell, while the problem is there if at all possible:
+
+      & "C:\Program Files\Zabbix Proxy\zabbix_proxy_support.ps1"
+
+  It writes one zip to your desktop: the thread report, the log, the
+  configuration with its secrets replaced, the service definition and state,
+  the service manager's and the application's events for the last week, the
+  list of minidumps, and the Windows version, memory and disk space. Minidumps
+  are left out unless you pass -IncludeDumps (or -NewDump to take one first),
+  for the reason above. That archive, attached to an issue, is what makes a
+  report answerable.
 
 
 Upgrading

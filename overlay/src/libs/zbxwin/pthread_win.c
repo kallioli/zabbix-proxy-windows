@@ -19,6 +19,8 @@
 
 #include "zbxthreads.h"
 #include "zbxtime.h"
+#include "zbxlog.h"
+#include "zbxwindiag.h"
 
 #include <process.h>
 
@@ -177,6 +179,7 @@ typedef struct
 {
 	void	*(*start)(void *);
 	void	*arg;
+	char	name[64];
 }
 zbx_pthread_ctx_t;
 
@@ -187,6 +190,10 @@ static unsigned __stdcall	pthread_entry(void *ctx_raw)
 
 	zbx_free(ctx_raw);
 
+	/* the pools do not name their workers, so each is known by the thread that started it until it says */
+	/* otherwise                                                                                          */
+	zbx_win_diag_thread_begin(ctx.name);
+
 	/* the return value travels to pthread_join() as the thread exit code; the callers return small integers */
 	return (unsigned)(zbx_int64_t)ctx.start(ctx.arg);
 }
@@ -195,6 +202,7 @@ int	pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)
 {
 	zbx_pthread_ctx_t	*ctx;
 	unsigned		stacksize = 0, thrdaddr;
+	char			creator[40];
 
 	if (NULL != attr)
 		stacksize = (unsigned)attr->stacksize;
@@ -202,9 +210,14 @@ int	pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)
 	ctx = (zbx_pthread_ctx_t *)zbx_malloc(NULL, sizeof(zbx_pthread_ctx_t));
 	ctx->start = start;
 	ctx->arg = arg;
+	zbx_win_diag_thread_name(GetCurrentThreadId(), creator, sizeof(creator));
+	zbx_snprintf(ctx->name, sizeof(ctx->name), "worker of %s", creator);
 
 	if (0 == (*thread = (pthread_t)_beginthreadex(NULL, stacksize, pthread_entry, ctx, 0, &thrdaddr)))
 	{
+		/* the callers report EAGAIN, which says a thread could not be had but not why */
+		zabbix_log(LOG_LEVEL_WARNING, "cannot start a thread for \"%s\": [%d] %s, system error %lu",
+				creator, errno, zbx_strerror(errno), (unsigned long)_doserrno);
 		zbx_free(ctx);
 		return EAGAIN;
 	}
@@ -217,7 +230,11 @@ int	pthread_join(pthread_t thread, void **retval)
 	DWORD	code = 0;
 
 	if (WAIT_OBJECT_0 != WaitForSingleObject(thread, INFINITE))
+	{
+		zabbix_log(LOG_LEVEL_WARNING, "cannot wait for a thread to end: %s",
+				zbx_strerror_from_system(GetLastError()));
 		return EINVAL;
+	}
 
 	if (NULL != retval)
 	{

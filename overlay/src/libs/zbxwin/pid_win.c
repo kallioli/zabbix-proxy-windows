@@ -12,10 +12,9 @@
 ** If not, see <https://www.gnu.org/licenses/>.
 **/
 
-/* Windows counterpart of src/libs/zbxnix/coredump.c and the backtrace helper. Crash reporting is already handled for */
-/* Windows by src/libs/zbxwin32/fatal.c, which writes a minidump through an unhandled exception filter. There is no */
-/* core dump resource limit to lower, and no equivalent of walking the stack from arbitrary code the way */
-/* zbx_backtrace() does on Unix. */
+/* Windows counterpart of src/libs/zbxnix/coredump.c and the backtrace helper. A crash is reported by the exception */
+/* filter of src/libs/zbxwin32/fatal.c, which writes the registers and a backtrace to the log, and by diag_win.c, */
+/* which has a minidump written beside the log. There is no core dump resource limit to lower. */
 
 #include "zbxcommon.h"
 
@@ -28,9 +27,11 @@
  * Purpose: prevents a core dump from leaking private keys                    *
  *                                                                            *
  * Comments: on Unix this lowers RLIMIT_CORE, so that a crash after the TLS   *
- *           material is loaded cannot write it to disk. Windows writes a     *
- *           minidump, which does not carry the full address space, so there  *
- *           is nothing to disable.                                           *
+ *           material is loaded cannot write it to disk. The minidump this    *
+ *           build writes leaves the heap out but can still carry a key that  *
+ *           a stack points at; it is kept, because a crash nobody can        *
+ *           diagnose is the worse outcome, and written so that only the      *
+ *           system and the administrators can read it.                       *
  *                                                                            *
  ******************************************************************************/
 int	zbx_coredump_disable(void)
@@ -39,5 +40,4 @@ int	zbx_coredump_disable(void)
 }
 #endif
 
-/* zbx_backtrace() is provided by src/libs/zbxwin32/fatal.c, which also installs the unhandled exception filter that */
-/* writes the minidump */
+/* zbx_backtrace() is provided by src/libs/zbxwin32/fatal.c */

@@ -487,6 +487,34 @@ jobs:
       - name: Collect through a stand-in server
         run: python build/win32/tests/proxy_selftest.py --timeout 120
 
+      # Crashes a running proxy on purpose, after asking it for a thread report
+      # and a minidump: the reporting must work the day it is needed.
+      - name: Report on a proxy in trouble
+        shell: pwsh
+        run: python build/win32/tests/diag_check.py --artifacts "$env:RUNNER_TEMP/zbx_diag"
+
+      - name: Keep what the diagnostics check left behind
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zabbix_proxy-diag-${{ matrix.os }}
+          path: ${{ runner.temp }}/zbx_diag/
+          if-no-files-found: ignore
+
+      # Crashes a running proxy on purpose, after asking it for a thread report
+      # and a minidump: the reporting must work the day it is needed.
+      - name: Report on a proxy in trouble
+        shell: pwsh
+        run: python build/win32/tests/diag_check.py --artifacts "$env:RUNNER_TEMP/zbx_diag"
+
+      - name: Keep what the diagnostics check left behind
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zabbix_proxy-diag-${{ github.job }}
+          path: ${{ runner.temp }}/zbx_diag/
+          if-no-files-found: ignore
+
       - name: Ping thirty hosts on one pinger
         run: python build/win32/tests/pinger_load_check.py --hosts 30 --dead 3 --pingers 1 --minutes 4
 
@@ -611,6 +639,23 @@ jobs:
         with:
           name: zabbix_proxy-msi
           path: zabbix/bin/win64/zabbix_proxy-${{ env.ZBX_VERSION }}-x64.msi
+          if-no-files-found: error
+
+      # A minidump or a backtrace of addresses can only be read with the
+      # symbols of the exact binary that produced it, so they are published
+      # with every release rather than left to expire with the workflow run.
+      - name: Package the debugging symbols
+        shell: pwsh
+        run: >
+          Compress-Archive -Force
+          -Path bin/win64/zabbix_proxy.pdb, bin/win64/zabbix_proxy.map
+          -DestinationPath bin/win64/zabbix_proxy-$env:ZBX_VERSION-x64-symbols.zip
+
+      - name: Upload symbols
+        uses: actions/upload-artifact@v6
+        with:
+          name: zabbix_proxy-symbols
+          path: zabbix/bin/win64/zabbix_proxy-${{ env.ZBX_VERSION }}-x64-symbols.zip
           if-no-files-found: error
 
       - name: Upload binary
@@ -773,6 +818,12 @@ jobs:
           name: zabbix_proxy-msi
           path: dist
 
+      - name: Take the symbols of that binary
+        uses: actions/download-artifact@v7
+        with:
+          name: zabbix_proxy-symbols
+          path: dist
+
       # Several series are released from this repository; the one on main is
       # the current line, so only its releases take the "latest" mark.
       - name: Decide whether this release is the latest
@@ -790,8 +841,9 @@ jobs:
         run: |
           cd dist
           msi="zabbix_proxy-${ZBX_VERSION}-x64.msi"
-          sha256sum "$msi" > SHA256SUMS
+          symbols="zabbix_proxy-${ZBX_VERSION}-x64-symbols.zip"
+          sha256sum "$msi" "$symbols" > SHA256SUMS
           pre=""; case "$ZBX_VERSION" in *alpha*|*beta*|*rc*) pre="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" "$msi" SHA256SUMS $pre --latest=$LATEST \
+          gh release create "$GITHUB_REF_NAME" "$msi" "$symbols" SHA256SUMS $pre --latest=$LATEST \
             --title "Zabbix proxy $ZBX_VERSION for Windows (${GITHUB_REF_NAME#v})" \
-            --notes "Community build of the Zabbix $ZBX_VERSION proxy for Windows x64. Unsigned; check the SHA-256 against SHA256SUMS. Not affiliated with Zabbix SIA. Source: the $GITHUB_REF_NAME tag of this repository plus Zabbix $ZBX_VERSION."
+            --notes "Community build of the Zabbix $ZBX_VERSION proxy for Windows x64. Unsigned; check the SHA-256 against SHA256SUMS. Not affiliated with Zabbix SIA. The symbols archive is only needed to read a crash report: see \"When the proxy itself is the problem\" in OPERATING.txt. Source: the $GITHUB_REF_NAME tag of this repository plus Zabbix $ZBX_VERSION."

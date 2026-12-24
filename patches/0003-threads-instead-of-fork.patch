@@ -7,6 +7,12 @@ every worker gets its own copy of its arguments, zbx_exit() ends the
 calling thread alone, the main loop polls thread handles instead of
 waitpid(), and the supervisor leaves the shared libraries alone at exit.
 
+The thread and crash hooks the Windows diagnostics attach to live here too
+(overlay: src/libs/zbxwin/diag_win.c): a worker is named as it starts, a
+fatal exception has a minidump written before its backtrace, a stop whose
+workers make no progress ends with a report instead of waiting forever,
+and zbx_backtrace() does something on Windows.
+
 diff --git a/src/libs/zbxcommon/cuid.c b/src/libs/zbxcommon/cuid.c
 index bcd9c8b79aa77ccc6513f3ebd9444991c05bf06d..4c57347132663239d99c74b30c940c9af921132b 100644
 --- a/src/libs/zbxcommon/cuid.c
@@ -200,10 +206,31 @@ index 395cceb162eefd9a29949ceec8694b9c45579e08..b75def5a7685e57e24134316b08ac3e5
  }
 -#endif
 diff --git a/src/libs/zbxsupervisor/supervisor.c b/src/libs/zbxsupervisor/supervisor.c
-index 69bf62f5d8fb64c83c0af20c8396d63b86dd8d60..583b85ef6d83228bb18d7a2bd1b6b4b575383cc8 100644
+index 69bf62f5d8fb64c83c0af20c8396d63b86dd8d60..b71aeff0cfae4a24608e074d396d4ff05f44c9f3 100644
 --- a/src/libs/zbxsupervisor/supervisor.c
 +++ b/src/libs/zbxsupervisor/supervisor.c
-@@ -968,6 +968,13 @@ static void	supervisor_init_libraries(const char *progname)
+@@ -35,6 +35,9 @@
+ #ifdef HAVE_ARES_QUERY_CACHE
+ #include "zbxresolver.h"
+ #endif
++#ifdef _WINDOWS
++#	include "zbxwindiag.h"
++#endif
+ 
+ #ifdef HAVE_NETSNMP
+ #	include "zbxsnmp.h"
+@@ -720,6 +723,10 @@ static void	*supervisor_thread_entry(void *args)
+ 
+ 	zbx_set_is_running(unit_is_running, thread_args->unit_args->runstate);
+ 	zbx_set_log_component(unit_args->name, unit_args->logger);
++#ifdef _WINDOWS
++	/* the unit started as an anonymous thread of the supervisor; from here on it is known by its name */
++	zbx_win_diag_thread_begin(unit_args->name);
++#endif
+ 
+ 	zbx_free(args);
+ 
+@@ -968,6 +975,13 @@ static void	supervisor_init_libraries(const char *progname)
  
  static void	supervisor_clear_libraries(const char *progname)
  {
@@ -217,7 +244,7 @@ index 69bf62f5d8fb64c83c0af20c8396d63b86dd8d60..583b85ef6d83228bb18d7a2bd1b6b4b5
  #ifndef HAVE_NETSNMP
  	ZBX_UNUSED(progname);
  #endif
-@@ -987,6 +994,7 @@ static void	supervisor_clear_libraries(const char *progname)
+@@ -987,6 +1001,7 @@ static void	supervisor_clear_libraries(const char *progname)
  #ifdef HAVE_ARES_QUERY_CACHE
  	ares_library_cleanup();
  #endif
@@ -226,13 +253,36 @@ index 69bf62f5d8fb64c83c0af20c8396d63b86dd8d60..583b85ef6d83228bb18d7a2bd1b6b4b5
  
  /******************************************************************************
 diff --git a/src/libs/zbxthreads/threads.c b/src/libs/zbxthreads/threads.c
-index 954642b10d59b9886334ad9212e69eea6b90059f..bdb198675d3aafc22f90ca866e0ecb32b9613ff0 100644
+index 954642b10d59b9886334ad9212e69eea6b90059f..f4f8d1083ac8150f157cdef50a385fb76d698244 100644
 --- a/src/libs/zbxthreads/threads.c
 +++ b/src/libs/zbxthreads/threads.c
-@@ -24,6 +24,13 @@ static ZBX_THREAD_ENTRY(zbx_win_thread_entry, args)
+@@ -18,12 +18,36 @@
+ #include "zbxwin32.h"
+ #include "zbxlog.h"
+ 
++static const zbx_thread_hooks_t	*thread_hooks = NULL;
++
++void	zbx_thread_set_hooks(const zbx_thread_hooks_t *hooks)
++{
++	thread_hooks = hooks;
++}
++
+ static ZBX_THREAD_ENTRY(zbx_win_thread_entry, args)
+ {
+ 	__try
  	{
  		zbx_thread_args_t	*thread_args = (zbx_thread_args_t *)args;
  
++		if (NULL != thread_hooks && NULL != thread_hooks->thread_begin)
++		{
++			char	name[64];
++
++			zbx_snprintf(name, sizeof(name), "%s #%d",
++					get_process_type_string(thread_args->info.process_type),
++					thread_args->info.process_num);
++			thread_hooks->thread_begin(name);
++		}
++
 +		/* The proxy workers are threads of one process here, where they are forked processes on Unix. A worker */
 +		/* that gives up calls zbx_exit(), which must then end the thread alone, the way the exit of a forked   */
 +		/* worker ends only that worker: the main thread notices the ended thread and shuts the proxy down in  */
@@ -243,7 +293,76 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..bdb198675d3aafc22f90ca866e0ecb32
  		return thread_args->entry(thread_args);
  	}
  	__except(zbx_win_seh_handler(GetExceptionInformation()))
-@@ -666,6 +673,49 @@ int	zbx_waitpid_nohang(ZBX_THREAD_HANDLE *threads, size_t threads_num)
+@@ -553,13 +577,65 @@ int	zbx_threads_kill_and_wait(ZBX_THREAD_HANDLE *threads, const int *threads_fla
+ 	threads_kill_and_wait(threads, threads_flags, threads_num, ZBX_THREAD_PRIORITY_NONE, ZBX_THREADS_STOP_IMMEDIATE,
+ 			0, NULL, &progress);
+ #else
+-	ZBX_UNUSED(timeout);
+-	ZBX_UNUSED(progress_cb);
+-
+ 	/* wait for threads to finish first; although listener threads will never end */
+ 	WaitForMultipleObjectsEx(threads_num, threads, TRUE, 1000, FALSE);
+ 	threads_kill(threads, threads_num, threads_flags, ZBX_THREAD_PRIORITY_NONE, ZBX_THREADS_STOP_IMMEDIATE);
+ 
++	/* A program that asked to be told about workers that do not stop gets the wait the Unix build has: they */
++	/* are polled, and given up on once neither their number nor the progress callback has moved for timeout */
++	/* seconds. Without it the join below waits for as long as a worker takes, which may be forever, with  */
++	/* nothing in the log to say which one.                                                                */
++	if (NULL != thread_hooks && NULL != thread_hooks->stop_stuck && 0 < timeout)
++	{
++#define ZBX_THREADS_POLL_MS		100
++#define ZBX_THREADS_TICK_POLLS		50
++		int	running_last = -1, value_last = 0, idle_polls = 0, polls = 0;
++
++		for (;;)
++		{
++			int	running = 0, value = (NULL != progress_cb ? progress_cb() : 0);
++
++			for (int i = 0; i < threads_num; i++)
++			{
++				if (ZBX_THREAD_HANDLE_NULL == threads[i])
++					continue;
++
++				if (WAIT_OBJECT_0 == WaitForSingleObject(threads[i], 0))
++				{
++					CloseHandle(threads[i]);
++					threads[i] = ZBX_THREAD_HANDLE_NULL;
++				}
++				else
++					running++;
++			}
++
++			if (0 == running)
++				break;
++
++			if (running != running_last || value != value_last)
++			{
++				running_last = running;
++				value_last = value;
++				idle_polls = 0;
++			}
++			else if (timeout * (1000 / ZBX_THREADS_POLL_MS) <= ++idle_polls)
++			{
++				thread_hooks->stop_stuck(threads, threads_num, timeout);
++				ret = FAIL;
++				break;
++			}
++
++			if (0 == ++polls % ZBX_THREADS_TICK_POLLS && NULL != thread_hooks->stop_tick)
++				thread_hooks->stop_tick();
++
++			Sleep(ZBX_THREADS_POLL_MS);
++		}
++
++		return ret;
++#undef ZBX_THREADS_POLL_MS
++#undef ZBX_THREADS_TICK_POLLS
++	}
++
+ 	for (int i = 0; i < threads_num; i++)
+ 	{
+ 		if (ZBX_THREAD_HANDLE_NULL == threads[i])
+@@ -666,6 +742,58 @@ int	zbx_waitpid_nohang(ZBX_THREAD_HANDLE *threads, size_t threads_num)
  
  	return SUCCEED;
  }
@@ -279,7 +398,16 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..bdb198675d3aafc22f90ca866e0ecb32
 +		if (0 == GetExitCodeThread(threads[i], &code))
 +			code = 0;
 +
-+		if (0 != code)
++		/* to the log rather than to stderr, which a service does not have */
++		if (NULL != thread_hooks && NULL != thread_hooks->thread_name)
++		{
++			char	name[64];
++
++			zabbix_log(LOG_LEVEL_CRIT, "worker thread %lu [%s] exited (exitcode:%lu).",
++					(unsigned long)GetThreadId(threads[i]),
++					thread_hooks->thread_name(threads[i], name, sizeof(name)), (unsigned long)code);
++		}
++		else if (0 != code)
 +			zbx_error("worker thread #%d exited (exitcode:%lu).", (int)i + 1, (unsigned long)code);
 +
 +		CloseHandle(threads[i]);
@@ -410,7 +538,7 @@ index b54522ae50973c3173895c13bfab0c50daa12190..d3bd76a9464339a49c2f63d33f5248c9
  
  	if (NULL == sync)
 diff --git a/src/libs/zbxwin32/fatal.c b/src/libs/zbxwin32/fatal.c
-index b50f172aa3d95ce308e4c80545b6a39fe58980c1..aefc0a08896c908268d8a277da42dd32b1ca2653 100644
+index b50f172aa3d95ce308e4c80545b6a39fe58980c1..67627e9f76c4d0af669ba5d4543e9df1f5720f3e 100644
 --- a/src/libs/zbxwin32/fatal.c
 +++ b/src/libs/zbxwin32/fatal.c
 @@ -42,7 +42,7 @@ static void	print_fatal_info(CONTEXT *pctx)
@@ -422,7 +550,31 @@ index b50f172aa3d95ce308e4c80545b6a39fe58980c1..aefc0a08896c908268d8a277da42dd32
  #else
  	zabbix_log(LOG_LEVEL_CRIT, "Program counter: 0x%04x", pctx->Eip);
  #endif
-@@ -144,7 +144,9 @@ static void	print_backtrace(CONTEXT *pctx)
+@@ -92,8 +92,23 @@ static void	print_fatal_info(CONTEXT *pctx)
+ 
+ static zbx_get_progname_f	get_progname_cb = NULL;
+ 
++static void	print_backtrace(CONTEXT *pctx);
++
++/* Where the caller is, written to the log: what the shared code asks for when it gives up on something that */
++/* is not an exception - memory it could not get, a state that should not exist. DbgHelp serves one caller  */
++/* at a time, so a second request made while one is being answered is dropped rather than queued.          */
+ void	zbx_backtrace(void)
+ {
++	static volatile LONG	busy = 0;
++	CONTEXT			ctx;
++
++	if (0 != InterlockedCompareExchange(&busy, 1, 0))
++		return;
++
++	RtlCaptureContext(&ctx);
++	print_backtrace(&ctx);
++
++	InterlockedExchange(&busy, 0);
+ }
+ 
+ static void	print_backtrace(CONTEXT *pctx)
+@@ -144,7 +159,9 @@ static void	print_backtrace(CONTEXT *pctx)
  
  		process_name = zbx_unicode_to_utf8(szProcessName);
  
@@ -433,7 +585,7 @@ index b50f172aa3d95ce308e4c80545b6a39fe58980c1..aefc0a08896c908268d8a277da42dd32
  			zbx_strncpy_alloc(&process_path, &path_alloc, &path_offset, process_name, ptr - process_name);
  	}
  
-@@ -178,15 +180,19 @@ static void	print_backtrace(CONTEXT *pctx)
+@@ -178,15 +195,19 @@ static void	print_backtrace(CONTEXT *pctx)
  #endif
  
  	/* get number of frames, ctxcount may be modified during StackWalk64() calls */
@@ -456,7 +608,7 @@ index b50f172aa3d95ce308e4c80545b6a39fe58980c1..aefc0a08896c908268d8a277da42dd32
  	{
  		file_name = process_name;
  		frame_offset = 0;
-@@ -215,7 +221,7 @@ static void	print_backtrace(CONTEXT *pctx)
+@@ -215,7 +236,7 @@ static void	print_backtrace(CONTEXT *pctx)
  					if (0 != GetModuleFileNameA(hm, path, sizeof(path)))
  						file_name = path;
  				}
@@ -465,7 +617,7 @@ index b50f172aa3d95ce308e4c80545b6a39fe58980c1..aefc0a08896c908268d8a277da42dd32
  						pSym->Name, offset);
  			}
  
-@@ -228,7 +234,7 @@ static void	print_backtrace(CONTEXT *pctx)
+@@ -228,7 +249,7 @@ static void	print_backtrace(CONTEXT *pctx)
  			zbx_chrcpy_alloc(&frame, &frame_alloc, &frame_offset, ')');
  		}
  
@@ -474,10 +626,22 @@ index b50f172aa3d95ce308e4c80545b6a39fe58980c1..aefc0a08896c908268d8a277da42dd32
  				nframes--, NULL == file_name ? "(unknown)" : file_name, frame, s.AddrPC.Offset);
  
  		if (0 == s.AddrReturn.Offset)
-@@ -252,6 +258,15 @@ void	zbx_init_library_win32(zbx_get_progname_f get_progname)
+@@ -250,10 +271,31 @@ void	zbx_init_library_win32(zbx_get_progname_f get_progname)
+ 	get_progname_cb = get_progname;
+ }
  
- static void	zbx_win_exception_filter(struct _EXCEPTION_POINTERS *ep, const char *msg)
+-static void	zbx_win_exception_filter(struct _EXCEPTION_POINTERS *ep, const char *msg)
++/* Called for an exception that is about to end the program, between the line that announces it and the */
++/* backtrace. The proxy has a minidump written from it; nothing is called when none is set.            */
++static zbx_win_crash_hook_f	crash_hook = NULL;
++
++void	zbx_win32_set_crash_hook(zbx_win_crash_hook_f hook)
  {
++	crash_hook = hook;
++}
++
++static void	zbx_win_exception_filter(struct _EXCEPTION_POINTERS *ep, const char *msg, int fatal)
++{
 +	static volatile LONG	in_handler = 0;
 +
 +	/* A fault inside this handler raises a nested exception that the same */
@@ -489,9 +653,32 @@ index b50f172aa3d95ce308e4c80545b6a39fe58980c1..aefc0a08896c908268d8a277da42dd32
 +
  	zabbix_log(LOG_LEVEL_CRIT, msg, ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress);
  
++	if (0 != fatal && NULL != crash_hook)
++		crash_hook(ep);
++
  	print_fatal_info(ep->ContextRecord);
+ 	print_backtrace(ep->ContextRecord);
+ 
+@@ -262,7 +304,7 @@ static void	zbx_win_exception_filter(struct _EXCEPTION_POINTERS *ep, const char
+ 
+ LONG	zbx_win_seh_handler(struct _EXCEPTION_POINTERS *ep)
+ {
+-	zbx_win_exception_filter(ep, "Unhandled exception %x detected at 0x%p. Crashing ...");
++	zbx_win_exception_filter(ep, "Unhandled exception %x detected at 0x%p. Crashing ...", 1);
+ 
+ 	return EXCEPTION_CONTINUE_SEARCH;
+ }
+@@ -271,7 +313,7 @@ LONG	zbx_win_seh_handler(struct _EXCEPTION_POINTERS *ep)
+ LONG	zbx_win_veh_handler(struct _EXCEPTION_POINTERS *ep)
+ {
+ 	if (SUCCEED == ZBX_CHECK_LOG_LEVEL(LOG_LEVEL_TRACE))
+-		zbx_win_exception_filter(ep, "VEH Trap detected exception %x at 0x%p. Exception information:");
++		zbx_win_exception_filter(ep, "VEH Trap detected exception %x at 0x%p. Exception information:", 0);
+ 
+ 	return EXCEPTION_CONTINUE_SEARCH;
+ }
 diff --git a/src/libs/zbxwinservice/service.c b/src/libs/zbxwinservice/service.c
-index e88b58744c4036c0aed4040f442d695c1acadd9d..9fa93bd8f9c5cfd913389a8f75534f86ae58311d 100644
+index e88b58744c4036c0aed4040f442d695c1acadd9d..6cc583feef177e35c5a1941a47b7c72c04e3b417 100644
 --- a/src/libs/zbxwinservice/service.c
 +++ b/src/libs/zbxwinservice/service.c
 @@ -14,6 +14,7 @@
@@ -552,7 +739,7 @@ index e88b58744c4036c0aed4040f442d695c1acadd9d..9fa93bd8f9c5cfd913389a8f75534f86
  }
  #undef ZBX_APP_STOPPED
  #undef ZBX_APP_RUNNING
-@@ -50,6 +79,54 @@ void	ZBX_DO_EXIT(void)
+@@ -50,6 +79,80 @@ void	ZBX_DO_EXIT(void)
  /* free resources allocated by MAIN_ZABBIX_ENTRY() */
  void	zbx_free_service_resources(void);
  
@@ -593,6 +780,32 @@ index e88b58744c4036c0aed4040f442d695c1acadd9d..9fa93bd8f9c5cfd913389a8f75534f86
 +	LeaveCriticalSection(&serviceStatus_lock);
 +}
 +
++/******************************************************************************
++ *                                                                            *
++ * Purpose: tells the service manager that the service has stopped, and that  *
++ *          the stop did not go well                                          *
++ *                                                                            *
++ * Comments: for a stop the operator asked for that the program could not     *
++ *           complete and is about to end by force: the service manager       *
++ *           records the error (event 7023) and, the service having reported  *
++ *           itself stopped, does not run the recovery actions. A no-op when  *
++ *           the program is not running as a service.                         *
++ *                                                                            *
++ ******************************************************************************/
++void	zbx_service_report_stop_failed(unsigned long error)
++{
++	if (NULL == serviceHandle)
++		return;
++
++	EnterCriticalSection(&serviceStatus_lock);
++	serviceStatus.dwCurrentState	= SERVICE_STOPPED;
++	serviceStatus.dwWaitHint	= 0;
++	serviceStatus.dwCheckPoint	= 0;
++	serviceStatus.dwWin32ExitCode	= (DWORD)error;
++	SetServiceStatus(serviceHandle, &serviceStatus);
++	LeaveCriticalSection(&serviceStatus_lock);
++}
++
 +static void	service_report_stopped(void)
 +{
 +	EnterCriticalSection(&serviceStatus_lock);
@@ -607,7 +820,7 @@ index e88b58744c4036c0aed4040f442d695c1acadd9d..9fa93bd8f9c5cfd913389a8f75534f86
  static void	parent_signal_handler(int sig)
  {
  	switch (sig)
-@@ -58,31 +135,27 @@ static void	parent_signal_handler(int sig)
+@@ -58,31 +161,27 @@ static void	parent_signal_handler(int sig)
  		case SIGTERM:
  			ZBX_DO_EXIT();
  			zabbix_log(LOG_LEVEL_INFORMATION, "Got signal. Exiting ...");
@@ -647,7 +860,7 @@ index e88b58744c4036c0aed4040f442d695c1acadd9d..9fa93bd8f9c5cfd913389a8f75534f86
  			break;
  	}
  
-@@ -90,25 +163,63 @@ static VOID WINAPI	ServiceCtrlHandler(DWORD ctrlCode)
+@@ -90,25 +189,63 @@ static VOID WINAPI	ServiceCtrlHandler(DWORD ctrlCode)
  	{
  		case SERVICE_CONTROL_STOP:
  		case SERVICE_CONTROL_SHUTDOWN:
@@ -720,7 +933,7 @@ index e88b58744c4036c0aed4040f442d695c1acadd9d..9fa93bd8f9c5cfd913389a8f75534f86
  }
  
  static VOID WINAPI	ServiceEntry(DWORD argc, wchar_t **argv)
-@@ -118,6 +229,8 @@ static VOID WINAPI	ServiceEntry(DWORD argc, wchar_t **argv)
+@@ -118,6 +255,8 @@ static VOID WINAPI	ServiceEntry(DWORD argc, wchar_t **argv)
  	ZBX_UNUSED(argc);
  	ZBX_UNUSED(argv);
  
@@ -729,7 +942,7 @@ index e88b58744c4036c0aed4040f442d695c1acadd9d..9fa93bd8f9c5cfd913389a8f75534f86
  	wservice_name = zbx_utf8_to_unicode(get_zbx_service_name_cb());
  	serviceHandle = RegisterServiceCtrlHandler(wservice_name, ServiceCtrlHandler);
  	zbx_free(wservice_name);
-@@ -138,7 +251,12 @@ static VOID WINAPI	ServiceEntry(DWORD argc, wchar_t **argv)
+@@ -138,7 +277,12 @@ static VOID WINAPI	ServiceEntry(DWORD argc, wchar_t **argv)
  	serviceStatus.dwWaitHint	= 0;
  	SetServiceStatus(serviceHandle, &serviceStatus);
  
@@ -743,7 +956,7 @@ index e88b58744c4036c0aed4040f442d695c1acadd9d..9fa93bd8f9c5cfd913389a8f75534f86
  }
  
  void	zbx_service_start(int flags)
-@@ -148,7 +266,7 @@ void	zbx_service_start(int flags)
+@@ -148,7 +292,7 @@ void	zbx_service_start(int flags)
  
  	if (0 != (flags & ZBX_TASK_FLAG_FOREGROUND))
  	{
@@ -753,7 +966,7 @@ index e88b58744c4036c0aed4040f442d695c1acadd9d..9fa93bd8f9c5cfd913389a8f75534f86
  	}
  
 diff --git a/src/zabbix_proxy/proxy.c b/src/zabbix_proxy/proxy.c
-index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7beeafee4d 100644
+index 6e30d0c70823ad86321b3482765adff0e2195a6e..128935dac694c837cccc18d99eb589aefe2c070f 100644
 --- a/src/zabbix_proxy/proxy.c
 +++ b/src/zabbix_proxy/proxy.c
 @@ -27,6 +27,9 @@
@@ -766,17 +979,18 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  #include "zbxself.h"
  #include "zbxpoller.h"
  #include "zbxhttppoller.h"
-@@ -77,6 +80,9 @@
+@@ -77,6 +80,10 @@
  #include "zbxsupervisor_client.h"
  #include "zbxcurl.h"
  #include "zbxtelemetry.h"
 +#ifdef _WINDOWS
 +#include "zbxwinservice.h"
++#include "zbxwindiag.h"
 +#endif
  
  #ifdef HAVE_OPENIPMI
  #include "zbxipmi.h"
-@@ -89,11 +95,34 @@
+@@ -89,11 +96,34 @@
  ZBX_GET_CONFIG_VAR2(const char*, const char*, zbx_progname, NULL)
  
  static const char	title_message[] = "zabbix_proxy";
@@ -811,7 +1025,22 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  	"-h", NULL,
  	"-V", NULL,
  	NULL	/* end of text */
-@@ -161,6 +190,21 @@ static const char	*help_message[] = {
+@@ -132,6 +162,14 @@ static const char	*help_message[] = {
+ 	"      "      "                           the database pool",
+ 	"      " ZBX_DBPOOL_SET_MAX_OPEN "=num    Set the maximum number of open connections in the database pool",
+ 	"      " ZBX_STATUS "                    Display supervisor component status",
++#ifdef _WINDOWS
++	"      thread_report[=pid]        Print every thread of the running proxy with its",
++	"                                 name, processor time and stack. Answered from the",
++	"                                 outside, so it works on a proxy that hangs",
++	"      minidump[=pid]             Write a minidump of the running proxy beside its log",
++	"                                 Both look at the proxy service unless a process",
++	"                                 is named, and need an elevated prompt for a service",
++#endif
+ 	"",
+ 	"      Log level control targets:",
+ 	"        process-type             All processes of specified type",
+@@ -161,6 +199,21 @@ static const char	*help_message[] = {
  	"                                 (e.g., history syncer,1,processing)",
  	"",
  	"  -T --test-config               Validate configuration file and exit",
@@ -833,7 +1062,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  	"  -h --help                      Display this help message",
  	"  -V --version                   Display version number",
  	"",
-@@ -183,18 +227,32 @@ static struct zbx_option	longopts[] =
+@@ -183,18 +236,32 @@ static struct zbx_option	longopts[] =
  	{"foreground",		0,	NULL,	'f'},
  	{"runtime-control",	1,	NULL,	'R'},
  	{"test-config",		0,	NULL,	'T'},
@@ -868,7 +1097,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  
  static int	*threads_flags;
  
-@@ -278,6 +336,10 @@ static int	get_config_forks(unsigned char process_type)
+@@ -278,6 +345,10 @@ static int	get_config_forks(unsigned char process_type)
  ZBX_GET_CONFIG_VAR(int, zbx_config_timeout, 3)
  static int	zbx_config_trapper_timeout	= 300;
  static int	config_startup_time		= 0;
@@ -879,7 +1108,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  static int	config_unavailable_delay	= 60;
  static int	config_housekeeping_frequency	= 1;
  static int	config_proxy_local_buffer	= 0;
-@@ -592,7 +654,17 @@ static void	zbx_set_defaults(void)
+@@ -592,7 +663,17 @@ static void	zbx_set_defaults(void)
  		zbx_db_config->dbhost = zbx_strdup(zbx_db_config->dbhost, "localhost");
  
  	if (NULL == zbx_config_snmptrap_file)
@@ -897,7 +1126,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  
  	if (NULL == zbx_config_pid_file)
  		zbx_config_pid_file = zbx_strdup(zbx_config_pid_file, "/tmp/zabbix_proxy.pid");
-@@ -628,7 +700,32 @@ static void	zbx_set_defaults(void)
+@@ -628,7 +709,32 @@ static void	zbx_set_defaults(void)
  		log_file_cfg.log_type_str = zbx_strdup(log_file_cfg.log_type_str, ZBX_OPTION_LOGTYPE_FILE);
  
  	if (NULL == config_socket_path)
@@ -930,7 +1159,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  
  	if (0 != config_forks[ZBX_PROCESS_TYPE_IPMIPOLLER])
  		config_forks[ZBX_PROCESS_TYPE_IPMIMANAGER] = 1;
-@@ -1295,6 +1392,23 @@ static void	proxy_sync_database_cache(void)
+@@ -1295,6 +1401,23 @@ static void	proxy_sync_database_cache(void)
  	zbx_db_close();
  }
  
@@ -954,7 +1183,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  static void	zbx_on_exit(int ret, void *on_exit_args)
  {
  	int	sync_mode = ZBX_SYNC_ALL, unsynced_num;
-@@ -1319,12 +1433,24 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
+@@ -1319,12 +1442,24 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
  #endif
  	/* child process can hold proxy buffer lock while waiting for database, disable buffer after they exit */
  	zbx_pb_disable();
@@ -979,7 +1208,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  
  	if (0 != (unsynced_num = zbx_hc_get_unsynced_num()))
  		zabbix_log(LOG_LEVEL_WARNING, "%d unsynced values left in history cache", unsynced_num);
-@@ -1332,6 +1458,9 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
+@@ -1332,6 +1467,9 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
  	zbx_free_database_cache(ZBX_SYNC_NONE, &events_cbs);
  	zbx_pb_destroy();
  	zbx_free_configuration_cache();
@@ -989,7 +1218,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  
  	zbx_db_deinit();
  
-@@ -1368,7 +1497,21 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
+@@ -1368,7 +1506,21 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
  	zbx_config_tls_free(zbx_config_tls);
  	zbx_db_config_free(zbx_db_config);
  
@@ -1012,7 +1241,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  }
  
  /******************************************************************************
-@@ -1376,6 +1519,38 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
+@@ -1376,6 +1528,38 @@ static void	zbx_on_exit(int ret, void *on_exit_args)
   * Purpose: executes proxy processes                                          *
   *                                                                            *
   ******************************************************************************/
@@ -1051,7 +1280,23 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  int	main(int argc, char **argv)
  {
  	static zbx_config_icmpping_t	config_icmpping = {
-@@ -1403,6 +1578,11 @@ int	main(int argc, char **argv)
+@@ -1395,6 +1579,15 @@ int	main(int argc, char **argv)
+ 	/* see description of 'optind' in 'man 3 getopt' */
+ 	int				zbx_optind = 0;
+ 
++#ifdef _WINDOWS
++	/* a proxy that crashed starts this binary again to have its minidump written from the outside */
++	{
++		int	exit_code;
++
++		if (SUCCEED == zbx_win_diag_helper(argc, argv, &exit_code))
++			return exit_code;
++	}
++#endif
+ 	argv = zbx_setproctitle_init(argc, argv);
+ 	zbx_progname = get_program_name(argv[0]);
+ 	zbx_config_tls = zbx_config_tls_new();
+@@ -1403,6 +1596,15 @@ int	main(int argc, char **argv)
  	/* initialize libraries before using */
  	zbx_init_library_common(zabbix_log_impl, zbx_get_log_level_impl, get_zbx_progname, zbx_backtrace);
  	zbx_init_library_nix(get_zbx_progname, get_process_info_by_thread);
@@ -1059,11 +1304,15 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
 +	/* the crash handler's backtrace calls the progname callback this sets; */
 +	/* the agent initialises it, the proxy did not                          */
 +	zbx_init_library_win32(get_zbx_progname);
++
++	/* from here on every thread has a name, and a crash, an abort or a stop that hangs leaves a line in */
++	/* the log and a minidump                                                                           */
++	zbx_win_diag_install();
 +#endif
  	zbx_init_library_dbupgrade(get_zbx_program_type, get_zbx_config_timeout);
  	zbx_init_library_dbwrap(NULL, zbx_preprocess_item_value, zbx_preprocessor_flush);
  	zbx_init_library_icmpping(&config_icmpping);
-@@ -1415,6 +1595,12 @@ int	main(int argc, char **argv)
+@@ -1415,6 +1617,12 @@ int	main(int argc, char **argv)
  	zbx_init_library_preproc(preproc_prepare_value_proxy, preproc_flush_value_proxy);
  	zbx_init_library_eval(zbx_dc_get_expressions_by_name);
  
@@ -1076,7 +1325,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  	/* parse the command-line */
  	while ((char)EOF != (ch = (char)zbx_getopt_long(argc, argv, shortopts, longopts, NULL, &zbx_optarg,
  			&zbx_optind)))
-@@ -1451,6 +1637,24 @@ int	main(int argc, char **argv)
+@@ -1451,6 +1659,24 @@ int	main(int argc, char **argv)
  				opt_f++;
  				t.flags |= ZBX_TASK_FLAG_FOREGROUND;
  				break;
@@ -1101,7 +1350,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  			default:
  				zbx_print_usage(zbx_progname, usage_message);
  				zbx_exit(EXIT_FAILURE);
-@@ -1494,6 +1698,21 @@ int	main(int argc, char **argv)
+@@ -1494,6 +1720,21 @@ int	main(int argc, char **argv)
  	if (NULL == config_file)
  		config_file = zbx_strdup(NULL, DEFAULT_CONFIG_FILE);
  
@@ -1123,7 +1372,23 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  	/* required for simple checks */
  	zbx_init_metrics();
  	zbx_init_library_cfg(zbx_program_type, config_file);
-@@ -1530,6 +1749,24 @@ int	main(int argc, char **argv)
+@@ -1514,6 +1755,15 @@ int	main(int argc, char **argv)
+ 		int	ret;
+ 		char	*error = NULL;
+ 
++#ifdef _WINDOWS
++		/* These two are answered here, by looking at the running proxy from the outside, rather than sent */
++		/* to it: they are for the day it does not answer.                                                */
++		if (SUCCEED == zbx_win_diag_is_command(t.opts))
++		{
++			exit(SUCCEED == zbx_win_diag_run_command(t.opts, zabbix_service_name,
++					log_file_cfg.log_file_name) ? EXIT_SUCCESS : EXIT_FAILURE);
++		}
++#endif
+ 		if (FAIL == zbx_ipc_service_init_env(config_socket_path, &error))
+ 		{
+ 			zbx_error("cannot initialize IPC services: %s", error);
+@@ -1530,6 +1780,24 @@ int	main(int argc, char **argv)
  		zbx_exit(SUCCEED == ret ? EXIT_SUCCESS : EXIT_FAILURE);
  	}
  
@@ -1148,7 +1413,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  	return zbx_daemon_start(config_allow_root, config_user, t.flags, get_zbx_config_pid_file, zbx_on_exit,
  			log_file_cfg.log_type, log_file_cfg.log_file_name, NULL, get_zbx_threads, get_zbx_threads_num);
  }
-@@ -1619,10 +1856,44 @@ out:
+@@ -1619,10 +1887,44 @@ out:
  	zbx_exit(EXIT_FAILURE);
  }
  
@@ -1194,7 +1459,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  
  	zbx_thread_poller_args			poller_args =
  		{
-@@ -1804,20 +2075,18 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
+@@ -1804,20 +2106,18 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
  			.config_tls = zbx_config_tls
  		};
  
@@ -1217,7 +1482,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  	};
  
  #ifdef HAVE_APM
-@@ -1836,7 +2105,7 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
+@@ -1836,7 +2136,7 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
  
  	supervisor_args.unit_defs[ZBX_PROCESS_TYPE_APM_MANAGER] = (zbx_supervisor_unit_def_t){
  		.entry = zbx_apm_manager_thread,
@@ -1226,7 +1491,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  	};
  #endif
  
-@@ -1846,129 +2115,125 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
+@@ -1846,129 +2146,125 @@ static void	start_processes(zbx_socket_t *listen_sock, const zbx_config_comms_ar
  	{
  		zbx_proc_info_t	*info = &processes->values[j];
  		int		i = info->index - 1;
@@ -1415,7 +1680,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  				break;
  		}
  	}
-@@ -1994,7 +2259,7 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+@@ -1994,7 +2290,7 @@ int	MAIN_ZABBIX_ENTRY(int flags)
  	zbx_socket_t				listen_sock = {0};
  	char					*error = NULL, *old_token = NULL;
  	int					i;
@@ -1424,7 +1689,17 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  	zbx_rtc_t				rtc;
  	zbx_timespec_t				rtc_timeout = {1, 0};
  	zbx_on_exit_args_t			exit_args = {.rtc = NULL, .listen_sock = NULL};
-@@ -2109,6 +2374,14 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+@@ -2094,6 +2390,9 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+ 	zabbix_log(LOG_LEVEL_INFORMATION, "Starting Zabbix Proxy (%s) [%s]. Zabbix %s (revision %s).",
+ 			ZBX_PROXYMODE_PASSIVE == config_proxymode ? "passive" : "active",
+ 			config_hostname, ZABBIX_VERSION, ZABBIX_REVISION);
++#ifdef _WINDOWS
++	zbx_win_diag_start(log_file_cfg.log_file_name);
++#endif
+ 
+ 	zabbix_log(LOG_LEVEL_INFORMATION, "**** Enabled features ****");
+ 	zabbix_log(LOG_LEVEL_INFORMATION, "SNMP monitoring:       " SNMP_FEATURE_STATUS);
+@@ -2109,6 +2408,14 @@ int	MAIN_ZABBIX_ENTRY(int flags)
  
  	zabbix_log(LOG_LEVEL_INFORMATION, "using configuration file: %s", config_file);
  
@@ -1439,7 +1714,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  #if defined(HAVE_GNUTLS) || defined(HAVE_OPENSSL)
  	if (SUCCEED != zbx_coredump_disable())
  	{
-@@ -2237,7 +2510,8 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+@@ -2237,7 +2544,8 @@ int	MAIN_ZABBIX_ENTRY(int flags)
  	zbx_unset_exit_on_terminate(zbx_on_exit_rtc);
  
  	zbx_threads_num = zbx_supervisor_prepare(config_forks);
@@ -1449,7 +1724,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  	threads_flags = (int *)zbx_calloc(threads_flags, (size_t)zbx_threads_num, sizeof(int));
  
  	zbx_block_signals(&orig_mask);
-@@ -2382,6 +2656,17 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+@@ -2382,6 +2690,17 @@ int	MAIN_ZABBIX_ENTRY(int flags)
  		if (NULL != client)
  			zbx_ipc_client_release(client);
  
@@ -1467,7 +1742,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  		if (0 < (pid = waitpid((pid_t)-1, &i, WNOHANG)))
  		{
  			if (SUCCEED == zbx_child_cleanup(pid, zbx_threads, zbx_threads_num))
-@@ -2390,6 +2675,7 @@ int	MAIN_ZABBIX_ENTRY(int flags)
+@@ -2390,6 +2709,7 @@ int	MAIN_ZABBIX_ENTRY(int flags)
  				break;
  			}
  		}
@@ -1475,7 +1750,7 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..a5900ac65c231f28eee08c7b07416f7b
  
  		if (-1 == pid && EINTR != errno)
  		{
-@@ -2409,7 +2695,14 @@ out:
+@@ -2409,7 +2729,14 @@ out:
  
  	zbx_log_exit_signal();
  
