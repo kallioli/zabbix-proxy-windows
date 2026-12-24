@@ -206,6 +206,13 @@ try {
 	Note ($logText -match "$name received stop request") "log says '$name received stop request'" `
 		$(if ($logText -match 'received stop request') { 'logged under another program name' } else { 'not logged' })
 	Note ($logText -match "$name stopped\. Zabbix") "log ends with '$name stopped'" 'not logged'
+	# The supervisor's units are threads only it knows. If it is ended before it has stopped them, they are
+	# still at work while the caches are freed: a crash on some stops, silence on the others. Its own last
+	# line, written once the units are joined, has to come before the proxy's.
+	$supervisorAt = $logText.IndexOf('[supervisor #1] stopped')
+	$proxyAt = $logText.IndexOf("$name stopped. Zabbix")
+	Note ($supervisorAt -ge 0 -and $supervisorAt -lt $proxyAt) 'supervisor stopped its units before the proxy went on' `
+		$(if ($supervisorAt -lt 0) { 'the supervisor never said it stopped' } else { 'it said so after the proxy' })
 	Note ($logText -notmatch 'terminated unexpectedly') 'no worker reported as terminated unexpectedly'
 	Note ($logText -notmatch 'Unhandled exception') 'no exception during the stop'
 	Note ($dumpFiles.Count -eq 0) 'no crash dump written' "$($dumpFiles.Count) in $dumps"

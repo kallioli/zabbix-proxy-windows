@@ -253,7 +253,7 @@ index 69bf62f5d8fb64c83c0af20c8396d63b86dd8d60..b71aeff0cfae4a24608e074d396d4ff0
  
  /******************************************************************************
 diff --git a/src/libs/zbxthreads/threads.c b/src/libs/zbxthreads/threads.c
-index 954642b10d59b9886334ad9212e69eea6b90059f..5d1b01952c1d150ec5b999c734a60c57e58932ee 100644
+index 954642b10d59b9886334ad9212e69eea6b90059f..baa6e615a7932624af11a323c45f50bac05b970b 100644
 --- a/src/libs/zbxthreads/threads.c
 +++ b/src/libs/zbxthreads/threads.c
 @@ -18,12 +18,41 @@
@@ -298,7 +298,7 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..5d1b01952c1d150ec5b999c734a60c57
  		return thread_args->entry(thread_args);
  	}
  	__except(zbx_win_seh_handler(GetExceptionInformation()))
-@@ -553,13 +582,65 @@ int	zbx_threads_kill_and_wait(ZBX_THREAD_HANDLE *threads, const int *threads_fla
+@@ -553,12 +582,77 @@ int	zbx_threads_kill_and_wait(ZBX_THREAD_HANDLE *threads, const int *threads_fla
  	threads_kill_and_wait(threads, threads_flags, threads_num, ZBX_THREAD_PRIORITY_NONE, ZBX_THREADS_STOP_IMMEDIATE,
  			0, NULL, &progress);
  #else
@@ -307,8 +307,22 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..5d1b01952c1d150ec5b999c734a60c57
 -
  	/* wait for threads to finish first; although listener threads will never end */
  	WaitForMultipleObjectsEx(threads_num, threads, TRUE, 1000, FALSE);
- 	threads_kill(threads, threads_num, threads_flags, ZBX_THREAD_PRIORITY_NONE, ZBX_THREADS_STOP_IMMEDIATE);
- 
+-	threads_kill(threads, threads_num, threads_flags, ZBX_THREAD_PRIORITY_NONE, ZBX_THREADS_STOP_IMMEDIATE);
++
++	/* The supervisor is left to end by itself. Its units are threads it started and nobody else knows: it is */
++	/* the one that tells them to stop and waits for them, once it sees the program is no longer running.    */
++	/* Ended from outside, it would leave them at work while the caches they use are freed under them.       */
++	for (int i = 0; i < threads_num; i++)
++	{
++		if (ZBX_THREAD_HANDLE_NULL == threads[i])
++			continue;
++
++		if (NULL != threads_flags && ZBX_THREAD_PRIORITY_SUPERVISOR == threads_flags[i])
++			continue;
++
++		zbx_thread_kill_fatal(threads[i]);
++	}
++
 +	/* A program that asked to be told about workers that do not stop gets the wait the Unix build has: they */
 +	/* are polled, and given up on once neither their number nor the progress callback has moved for timeout */
 +	/* seconds. Without it the join below waits for as long as a worker takes, which may be forever, with  */
@@ -363,11 +377,10 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..5d1b01952c1d150ec5b999c734a60c57
 +#undef ZBX_THREADS_POLL_MS
 +#undef ZBX_THREADS_TICK_POLLS
 +	}
-+
+ 
  	for (int i = 0; i < threads_num; i++)
  	{
- 		if (ZBX_THREAD_HANDLE_NULL == threads[i])
-@@ -666,6 +747,57 @@ int	zbx_waitpid_nohang(ZBX_THREAD_HANDLE *threads, size_t threads_num)
+@@ -666,6 +760,57 @@ int	zbx_waitpid_nohang(ZBX_THREAD_HANDLE *threads, size_t threads_num)
  
  	return SUCCEED;
  }
@@ -970,7 +983,7 @@ index e88b58744c4036c0aed4040f442d695c1acadd9d..6cc583feef177e35c5a1941a47b7c72c
  	}
  
 diff --git a/src/zabbix_proxy/proxy.c b/src/zabbix_proxy/proxy.c
-index 6e30d0c70823ad86321b3482765adff0e2195a6e..128935dac694c837cccc18d99eb589aefe2c070f 100644
+index 6e30d0c70823ad86321b3482765adff0e2195a6e..640148c86f83a4e851bcc5690965ac824cd0bb81 100644
 --- a/src/zabbix_proxy/proxy.c
 +++ b/src/zabbix_proxy/proxy.c
 @@ -27,6 +27,9 @@
@@ -1754,7 +1767,19 @@ index 6e30d0c70823ad86321b3482765adff0e2195a6e..128935dac694c837cccc18d99eb589ae
  
  		if (-1 == pid && EINTR != errno)
  		{
-@@ -2409,7 +2729,14 @@ out:
+@@ -2404,12 +2724,26 @@ out:
+ 	if (SUCCEED != ret)
+ 		zbx_set_exiting_with_fail();
+ 
++#ifndef _WINDOWS
+ 	if (NULL != runlevels)
+ 		zbx_proc_startup_free(runlevels);
++#else
++	/* The supervisor is a thread here and reads this very structure, not a copy a fork gave it: it is the */
++	/* last to use it and frees it itself once its units are joined. Freeing it here as well would be the  */
++	/* second free of one block, with the supervisor still running.                                        */
++	ZBX_UNUSED(runlevels);
++#endif
  
  	zbx_log_exit_signal();
  

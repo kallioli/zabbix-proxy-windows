@@ -358,6 +358,13 @@ jobs:
       - name: Collect through a stand-in server
         run: python build/win32/tests/proxy_selftest.py --timeout 240
 
+      # A stop is where threads that were ended too early or a block freed
+      # twice show, and only some of the time: it is done over and over.
+      - name: Stop it by Ctrl+C, again and again
+        run: >
+          python build/win32/tests/console_stop_check.py --rounds 6
+          --extra-config "StartIPMIPollers=1" --extra-config "StartVMwareCollectors=2"
+
       - name: Upload the instrumented binary
         if: always()
         uses: actions/upload-artifact@v6
@@ -486,6 +493,13 @@ jobs:
 
       - name: Collect through a stand-in server
         run: python build/win32/tests/proxy_selftest.py --timeout 120
+
+      # A stop is where threads that were ended too early or a block freed
+      # twice show, and only some of the time: it is done over and over.
+      - name: Stop it by Ctrl+C, again and again
+        run: >
+          python build/win32/tests/console_stop_check.py --rounds 10
+          --extra-config "StartIPMIPollers=1" --extra-config "StartVMwareCollectors=2"
 
       # Crashes a running proxy on purpose, after asking it for a thread report
       # and a minidump: the reporting must work the day it is needed.
@@ -735,6 +749,13 @@ jobs:
 
       - name: Collect through a stand-in server
         run: python build/win32/tests/proxy_selftest.py --timeout 120
+
+      # A stop is where threads that were ended too early or a block freed
+      # twice show, and only some of the time: it is done over and over.
+      - name: Stop it by Ctrl+C, again and again
+        run: >
+          python build/win32/tests/console_stop_check.py --rounds 10
+          --extra-config "StartIPMIPollers=1" --extra-config "StartVMwareCollectors=2"
 
       # Crashes a running proxy on purpose, after asking it for a thread report
       # and a minidump: the reporting must work the day it is needed.
