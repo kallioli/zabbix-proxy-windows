@@ -504,6 +504,42 @@ jobs:
       - name: Ping thirty hosts on one pinger
         run: python build/win32/tests/pinger_load_check.py --hosts 30 --dead 3 --pingers 1 --minutes 4
 
+      # Far more than a pinger is meant to carry, long enough for a leak or a
+      # lost check to show, with the configuration changing under it.
+      - name: Hold 240 hosts on four pingers
+        run: python build/win32/tests/pinger_stress_check.py --hosts 240 --pingers 4 --minutes 6
+
+      # vcsim and govc are VMware's own simulator and client, from one release
+      # of govmomi; the archives are held to the checksums of that release.
+      - name: Fetch a simulated vCenter
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOVMOMI_VERSION: v0.56.2
+        run: |
+          $d = "$env:RUNNER_TEMP\govmomi"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          gh release download $env:GOVMOMI_VERSION -R vmware/govmomi -D $d `
+            -p vcsim_Windows_x86_64.zip -p govc_Windows_x86_64.zip -p checksums.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($tool in 'vcsim', 'govc') {
+            $zip = "${tool}_Windows_x86_64.zip"
+            $want = (Select-String -Path "$d\checksums.txt" -Pattern ([regex]::Escape($zip))).Line.Split(' ')[0]
+            $got = (Get-FileHash "$d\$zip" -Algorithm SHA256).Hash
+            if (-not $want -or $got -ne $want) { Write-Host "$zip does not match its checksum"; exit 1 }
+            Expand-Archive "$d\$zip" -DestinationPath "$d\$tool" -Force
+          }
+
+      # Collectors are threads here and shared what each kept for itself: a
+      # few of them on several vCenters ended the proxy within minutes.
+      - name: Keep six VMware collectors busy
+        shell: pwsh
+        run: >
+          python build/win32/tests/vmware_check.py
+          --vcsim "$env:RUNNER_TEMP/govmomi/vcsim/vcsim.exe"
+          --govc "$env:RUNNER_TEMP/govmomi/govc/govc.exe"
+          --collectors 6 --services 24 --minutes 6
+
       - name: Register a service the service manager will start
         shell: pwsh
         run: >
