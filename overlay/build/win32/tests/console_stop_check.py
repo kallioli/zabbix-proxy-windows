@@ -74,6 +74,25 @@ def wait_for(path, text, timeout):
     return False
 
 
+def stuck_report(exe, conf, proxy, log):
+    """What a proxy that does not stop is doing: whether it heard the request, and where its threads are."""
+    text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+    said = [f"Ctrl+C was {'received' if 'Got signal' in text else 'NOT received'} by the proxy"]
+    tail = [line.strip()[:200] for line in text.splitlines()[-25:]]
+    try:
+        report = subprocess.run([str(exe), "-c", str(conf), "-R", f"thread_report={proxy.pid}"],
+                                capture_output=True, text=True, timeout=60).stdout.splitlines()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        report = [f"no thread report: {e}"]
+    print("  --- last lines of the log of the proxy that did not stop:", flush=True)
+    for line in tail:
+        print(f"      {line}", flush=True)
+    print("  --- its threads:", flush=True)
+    for line in report[:400]:
+        print(f"      {line[:200]}", flush=True)
+    return said
+
+
 def one_round(exe, conf, workdir, uptime, stop_timeout):
     """Start, let it run, stop it. Returns the list of what was wrong with the stop."""
     log = workdir / "zabbix_proxy.log"
@@ -106,7 +125,7 @@ def one_round(exe, conf, workdir, uptime, stop_timeout):
         try:
             proxy.wait(timeout=stop_timeout)
         except subprocess.TimeoutExpired:
-            return [f"still running {stop_timeout} s after Ctrl+C"]
+            return [f"still running {stop_timeout} s after Ctrl+C"] + stuck_report(exe, conf, proxy, log)
         took = time.monotonic() - asked
     finally:
         if proxy.poll() is None:

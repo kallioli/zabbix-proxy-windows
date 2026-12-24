@@ -253,7 +253,7 @@ index 69bf62f5d8fb64c83c0af20c8396d63b86dd8d60..b71aeff0cfae4a24608e074d396d4ff0
  
  /******************************************************************************
 diff --git a/src/libs/zbxthreads/threads.c b/src/libs/zbxthreads/threads.c
-index 954642b10d59b9886334ad9212e69eea6b90059f..baa6e615a7932624af11a323c45f50bac05b970b 100644
+index 954642b10d59b9886334ad9212e69eea6b90059f..be42a2da44f56c0ddb339fd12cfe9a4648815f0b 100644
 --- a/src/libs/zbxthreads/threads.c
 +++ b/src/libs/zbxthreads/threads.c
 @@ -18,12 +18,41 @@
@@ -298,7 +298,7 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..baa6e615a7932624af11a323c45f50ba
  		return thread_args->entry(thread_args);
  	}
  	__except(zbx_win_seh_handler(GetExceptionInformation()))
-@@ -553,12 +582,77 @@ int	zbx_threads_kill_and_wait(ZBX_THREAD_HANDLE *threads, const int *threads_fla
+@@ -553,12 +582,83 @@ int	zbx_threads_kill_and_wait(ZBX_THREAD_HANDLE *threads, const int *threads_fla
  	threads_kill_and_wait(threads, threads_flags, threads_num, ZBX_THREAD_PRIORITY_NONE, ZBX_THREADS_STOP_IMMEDIATE,
  			0, NULL, &progress);
  #else
@@ -309,16 +309,22 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..baa6e615a7932624af11a323c45f50ba
  	WaitForMultipleObjectsEx(threads_num, threads, TRUE, 1000, FALSE);
 -	threads_kill(threads, threads_num, threads_flags, ZBX_THREAD_PRIORITY_NONE, ZBX_THREADS_STOP_IMMEDIATE);
 +
-+	/* The supervisor is left to end by itself. Its units are threads it started and nobody else knows: it is */
-+	/* the one that tells them to stop and waits for them, once it sees the program is no longer running.    */
-+	/* Ended from outside, it would leave them at work while the caches they use are freed under them.       */
++	/* Two kinds of thread are left to end by themselves, which they do once they see the program is no longer */
++	/* running; ending them from outside is what breaks the stop.                                                */
++	/* The supervisor: its units are threads it started and nobody else knows, so it is the one that tells them */
++	/* to stop and waits for them. Ended early, it leaves them at work while the caches they use are freed.     */
++	/* The history syncers: each waits, on its way out, for all the others to have let go of the history cache. */
++	/* One that is ended before it let go leaves the rest waiting for ever, in a sleep nothing can interrupt.   */
 +	for (int i = 0; i < threads_num; i++)
 +	{
 +		if (ZBX_THREAD_HANDLE_NULL == threads[i])
 +			continue;
 +
-+		if (NULL != threads_flags && ZBX_THREAD_PRIORITY_SUPERVISOR == threads_flags[i])
++		if (NULL != threads_flags && (ZBX_THREAD_PRIORITY_SUPERVISOR == threads_flags[i] ||
++				ZBX_THREAD_PRIORITY_SYNCER == threads_flags[i]))
++		{
 +			continue;
++		}
 +
 +		zbx_thread_kill_fatal(threads[i]);
 +	}
@@ -380,7 +386,7 @@ index 954642b10d59b9886334ad9212e69eea6b90059f..baa6e615a7932624af11a323c45f50ba
  
  	for (int i = 0; i < threads_num; i++)
  	{
-@@ -666,6 +760,57 @@ int	zbx_waitpid_nohang(ZBX_THREAD_HANDLE *threads, size_t threads_num)
+@@ -666,6 +766,57 @@ int	zbx_waitpid_nohang(ZBX_THREAD_HANDLE *threads, size_t threads_num)
  
  	return SUCCEED;
  }
